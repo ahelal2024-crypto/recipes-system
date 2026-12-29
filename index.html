@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#12352b">
+<title>وصفات المطاعم</title>
+<style>
+:root{--bg:#f1f4f3;--card:#fff;--ink:#15211d;--soft:#55645e;--line:#d6dedb;--brand:#0b6b4f;--dark:#12352b;--bad:#a92b1e;--badbg:#fdecea;--warnbg:#fff4d6;--warn:#6f4e00}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 system-ui,"Noto Sans Arabic","Noto Naskh Arabic",Tahoma,sans-serif}
+[hidden]{display:none!important}
+header{background:var(--dark);color:#fff;position:sticky;top:0;z-index:5}
+.bar{max-width:1140px;margin:auto;padding:8px 20px;display:flex;flex-wrap:wrap;gap:4px 24px;align-items:center}
+.bar strong{font-size:1.2rem}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav a{color:#d5e5df;text-decoration:none;padding:10px 14px;border-radius:8px;min-height:44px}
+nav a[aria-current]{background:#fff;color:var(--dark);font-weight:700}
+main{max-width:1140px;margin:auto;padding:20px 20px 90px}
+h1{font-size:1.55rem;margin:0;line-height:1.35}
+h2{font-size:1.15rem;margin:0 0 10px}
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:18px}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+button,.btn{font:inherit;font-weight:600;min-height:46px;padding:8px 18px;border-radius:9px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.pri{background:var(--brand);border-color:var(--brand);color:#fff}
+.del{color:var(--bad)}
+:focus-visible{outline:3px solid #e0a100;outline-offset:2px}
+label{display:block;font-weight:600}
+label small,.hint{font-weight:400;color:var(--soft);font-size:.9rem}
+input,select,textarea{font:inherit;width:100%;min-height:46px;padding:8px 12px;border:1px solid #a9b6b1;border-radius:9px;background:#fff;color:var(--ink)}
+textarea{min-height:170px;resize:vertical}
+.search{margin-bottom:22px}
+.search input{min-height:54px;font-size:1.1rem}
+.dish{margin-bottom:26px}
+.dish h2 span{font-weight:400;color:var(--soft);font-size:.95rem}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:12px}
+.card,.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card{display:block;color:inherit;text-decoration:none}
+.card b{font-size:1.1rem}
+.nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.nums span,.sum span{display:block;color:var(--soft);font-size:.88rem}
+.nums strong,.sum strong{font-variant-numeric:tabular-nums}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.sum strong{font-size:1.3rem;line-height:1.4}
+.sum .key{color:var(--brand)}
+.tag{background:var(--warnbg);color:var(--warn);border-radius:6px;padding:1px 8px;font-size:.85rem;font-weight:700;white-space:nowrap}
+.note{background:var(--warnbg);color:var(--warn);border-radius:9px;padding:10px 14px;margin-bottom:16px}
+.err{background:var(--badbg);color:var(--bad)}
+.two{display:grid;grid-template-columns:3fr 2fr;gap:16px;align-items:start}
+.box{margin-bottom:16px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th{font-size:.88rem;color:var(--soft);font-weight:600}
+th,td{text-align:start;padding:9px 6px;border-bottom:1px solid var(--line)}
+td.n,th.n{text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap}
+tbody tr:last-child td{border-bottom:0}
+ol{margin:0;padding-inline-start:26px}
+ol li{padding:7px 4px;font-size:1.08rem}
+.fields{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+.row{display:grid;grid-template-columns:1fr 130px 90px 48px;gap:8px;align-items:center;margin-bottom:8px}
+.row .c{text-align:end;font-variant-numeric:tabular-nums}
+.row button{padding:0;min-width:46px;color:var(--bad)}
+.empty{text-align:center;padding:44px 20px;color:var(--soft)}
+dialog{border:0;border-radius:14px;padding:22px;width:min(480px,94vw);color:var(--ink)}
+dialog::backdrop{background:#0008}
+dialog label{margin-bottom:12px}
+#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--dark);color:#fff;padding:10px 22px;border-radius:10px;z-index:9}
+@media(max-width:760px){.two,.fields{grid-template-columns:minmax(0,1fr)}.row{grid-template-columns:minmax(0,1fr) 84px 46px}.row .c{display:none}main{padding-inline:14px}}
+</style>
+</head>
+<body>
+<header><div class="bar"><strong>وصفات المطاعم</strong>
+<nav><a href="#/">الوصفات</a><a href="#/prices">أسعار الخامات</a><a href="#/backup">النسخة الاحتياطية</a></nav></div></header>
+<main>
+<div id="storeWarn" class="note err" role="alert" hidden></div>
+<div id="app"></div>
+</main>
+<dialog id="matDlg"><form id="matForm" novalidate>
+<h2 id="matTitle"></h2>
+<div id="matErr" class="note err" role="alert" hidden></div>
+<label>اسم الخامة<input name="name" autocomplete="off"></label>
+<label>القسم<select name="cat"></select></label>
+<label>سعر شراء الكيلو<input name="price" inputmode="decimal" autocomplete="off"></label>
+<label>نسبة الهدر % <small>(عظم، قشر، تنظيف… لو مفيش اكتب 0)</small><input name="waste" inputmode="decimal" autocomplete="off"></label>
+<div class="acts"><button class="pri">حفظ</button><button type="button" id="matCancel">إلغاء</button><button type="button" class="del" id="matDel">حذف</button></div>
+</form></dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+/* ===== الحسابات (تختبرها tests/calc.test.js) ===== */
+//CALC-START
+const CATS = {protein:'بروتين', veg:'خضار', grocery:'بقالة', spice:'بهارات'};
+
+// يقبل 1500 و ١٥٠٠ و 1,500 و 12.5 و ١٢٫٥ ، ويرجع null لو النص ليس رقماً موجباً أو صفراً
+function parseNum(v){
+  let s = String(v == null ? '' : v).trim()
+    .replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660)
+    .replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6F0)
+    .replace(/٫/g, '.').replace(/[،٬]/g, ',').replace(/\s/g, '');
+  if(/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+  else if(/^\d+,\d+$/.test(s)) s = s.replace(',', '.');
+  return /^(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : null;
+}
+function norm(s){
+  return String(s).toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+    .replace(/\s+/g, ' ').trim();
+}
+// سعر الكيلو الصافي بعد الهدر = سعر الشراء ÷ (1 − نسبة الهدر)
+function netPrice(m){ return !m || m.price == null ? null : m.price / (1 - m.waste / 100); }
+// الجرامات في الوصفة = الوزن الصافي بعد التنظيف
+function lineCost(m, grams){ const p = netPrice(m); return p == null ? null : grams / 1000 * p; }
+function costRecipe(r, materials){
+  let total = 0; const missing = [];
+  for(const i of r.ings){
+    const m = materials.find(x => x.id === i.mid), c = lineCost(m, i.g);
+    if(c == null) missing.push(m ? m.name : 'خامة محذوفة'); else total += c;
+  }
+  const portion = r.portions > 0 ? total / r.portions : null;
+  return {total, portion, foodCost: portion != null && r.price > 0 ? portion / r.price * 100 : null, missing};
+}
+// يفحص ملف النسخة الاحتياطية بالكامل قبل ما يلمس البيانات الحالية
+function checkBackup(d){
+  const bad = m => { throw new Error(m); };
+  const text = v => typeof v === 'string' && v.trim() !== '';
+  const num = v => typeof v === 'number' && isFinite(v) && v >= 0;
+  if(!d || d.app !== 'recipes-system' || !Array.isArray(d.materials) || !Array.isArray(d.recipes)) bad('هذا ليس ملف نسخة احتياطية من هذا التطبيق.');
+  if(d.version !== 1) bad('الملف من إصدار مختلف من التطبيق.');
+  const ids = new Set(), rids = new Set();
+  const materials = d.materials.map(m => {
+    if(!m || !text(m.id) || ids.has(m.id) || !text(m.name) || !Object.keys(CATS).includes(m.cat) || !(m.price === null || num(m.price)) || !num(m.waste) || m.waste >= 100) bad('الملف فيه خامة بياناتها غير سليمة.');
+    ids.add(m.id);
+    return {id:m.id, name:m.name, cat:m.cat, price:m.price, waste:m.waste, demo:m.demo === true};
+  });
+  const recipes = d.recipes.map(r => {
+    if(!r || !text(r.id) || rids.has(r.id) || !text(r.dish) || !text(r.rest) || !num(r.portions) || r.portions <= 0 || !(r.price === null || num(r.price)) || !Array.isArray(r.ings) || !Array.isArray(r.steps) || !r.steps.every(s => typeof s === 'string') || !r.ings.every(i => i && ids.has(i.mid) && num(i.g))) bad('الملف فيه وصفة بياناتها غير سليمة.');
+    rids.add(r.id);
+    return {id:r.id, dish:r.dish, rest:r.rest, portions:r.portions, price:r.price, ings:r.ings.map(i => ({mid:i.mid, g:i.g})), steps:r.steps.slice(), demo:r.demo === true};
+  });
+  return {app:'recipes-system', version:1, currency: text(d.currency) ? d.currency : 'ر.س', materials, recipes};
+}
+function demoData(){
+  const M = (id, name, cat, price, waste) => ({id, name, cat, price, waste, demo:true});
+  return {app:'recipes-system', version:1, currency:'ر.س',
+    materials:[M('d1','دجاج كامل','protein',18,25), M('d2','بصل','veg',4,10), M('d3','طماطم','veg',5,5), M('d4','رز بسمتي','grocery',10,0), M('d5','زيت نباتي','grocery',9,0), M('d6','بهارات كبسة','spice',40,0), M('d7','ملح','spice',2,0)],
+    recipes:[{id:'demo', dish:'كبسة دجاج', rest:'مطعم تجريبي', portions:4, price:28, demo:true,
+      ings:[['d1',1200],['d2',270],['d3',190],['d4',800],['d5',100],['d6',25],['d7',20]].map(([mid,g]) => ({mid,g})),
+      steps:['اغسل الرز وانقعه 20 دقيقة.','شوّح البصل في الزيت حتى يصبح ذهبياً.','أضف الدجاج والبهارات والملح وقلّب 5 دقائق.','أضف الطماطم والماء واتركه حتى ينضج الدجاج، ثم ارفع الدجاج.','اطبخ الرز في المرق على نار هادئة 20 دقيقة.','قدّم الرز وفوقه الدجاج.']}]};
+}
+//CALC-END
+
+/* ===== الحفظ ===== */
+const KEY = 'recipes-system-v1', $ = s => document.querySelector(s), app = $('#app');
+let db, dirty = false, draft = null, curHash = null, query = '';
+function storeWarn(t){ $('#storeWarn').textContent = t; $('#storeWarn').hidden = false; }
+function load(){
+  let raw;
+  try{ raw = localStorage.getItem(KEY); }
+  catch(e){ storeWarn('المتصفح لا يسمح بالحفظ عند فتح الملف بهذه الطريقة: أي تعديل سيضيع عند الإغلاق. نزّل نسخة احتياطية قبل الإغلاق، أو افتح التطبيق من رابط إنترنت.'); return demoData(); }
+  if(raw == null) return demoData();
+  try{ return checkBackup(JSON.parse(raw)); }
+  catch(e){
+    try{ localStorage.setItem(KEY + '-damaged-' + Date.now(), raw); }catch(_){}
+    storeWarn('تعذّرت قراءة البيانات المحفوظة، واحتفظنا بنسخة منها داخل المتصفح. استورد آخر نسخة احتياطية عندك.');
+    return demoData();
+  }
+}
+function save(){
+  try{ localStorage.setItem(KEY, JSON.stringify(db)); return true; }
+  catch(e){ storeWarn('لم يتم الحفظ على الجهاز! نزّل نسخة احتياطية الآن قبل إغلاق الصفحة.'); return false; }
+}
+db = load();
+// فتح الملف مباشرة (file:// أو content://) لا يضمن بقاء البيانات في المتصفح، بعكس رابط http(s)
+if(!/^https?:$/.test(location.protocol) && $('#storeWarn').hidden) storeWarn('أنت فاتح الملف مباشرة: مناسب للتجربة فقط، لأن المتصفح قد لا يحتفظ ببياناتك. للاستخدام اليومي افتح التطبيق من رابط إنترنت، ونزّل نسخة احتياطية قبل الإغلاق.');
+if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+addEventListener('storage', e => { if(e.key === KEY){ db = load(); if(!draft) render(); } });
+addEventListener('beforeunload', e => { if(dirty){ e.preventDefault(); e.returnValue = ''; } });
+
+/* ===== أدوات العرض ===== */
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const fmt = (n, d = 2) => n.toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d});
+const plain = n => n.toLocaleString('en-US', {maximumFractionDigits:3});
+const money = n => n == null ? '—' : `<bdi>${fmt(n)}</bdi> ${esc(db.currency)}`;
+const pct = n => n == null ? '—' : `<bdi dir="ltr">${fmt(n, 1)}%</bdi>`;
+const tag = x => x.demo ? ' <span class="tag">تجريبي</span>' : '';
+const mat = id => db.materials.find(m => m.id === id);
+const missNote = c => c.missing.length ? `<div class="note err">التكلفة ناقصة: لا يوجد سعر لـ ${[...new Set(c.missing)].map(esc).join('، ')}</div>` : '';
+function toast(t){ const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, 2600); }
+const done = t => { if(save()) toast(t); };
+
+/* ===== التنقل ===== */
+function route(){
+  if(location.hash === curHash) return;
+  if(dirty && !confirm('عندك تعديلات لم تُحفظ. تخرج بدون حفظ؟')){ location.hash = curHash; return; }
+  dirty = false; draft = null; curHash = location.hash; render(); scrollTo(0, 0);
+}
+addEventListener('hashchange', route);
+function render(){
+  const [, page = '', rawId = ''] = location.hash.split('/');
+  let id = ''; try{ id = decodeURIComponent(rawId); }catch(e){}
+  document.querySelectorAll('nav a').forEach(a => {
+    const on = a.hash === '#/prices' ? page === 'prices' : a.hash === '#/backup' ? page === 'backup' : !['prices','backup'].includes(page);
+    on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  });
+  const r = db.recipes.find(x => x.id === id);
+  if(page === 'prices') pricesPage();
+  else if(page === 'backup') backupPage();
+  else if(page === 'new') editPage(null);
+  else if(page === 'edit' && r) editPage(r);
+  else if(page === 'copy' && r) editPage(r, true);
+  else if(page === 'recipe' && r) recipePage(r);
+  else homePage();
+}
+const go = h => { if(location.hash === h){ curHash = h; render(); } else location.hash = h; };
+
+/* ===== الوصفات والبحث ===== */
+function homePage(){
+  app.innerHTML = `<div class="top"><h1>الوصفات</h1><a class="btn pri" href="#/new">+ وصفة جديدة</a></div>
+    <div class="search"><input id="q" type="search" autocomplete="off" aria-label="بحث باسم الصنف" placeholder="ابحث باسم الصنف، مثل: كبسة"></div><div id="list"></div>`;
+  $('#q').value = query;
+  $('#q').oninput = e => { query = e.target.value; listRecipes(); };
+  listRecipes();
+}
+function listRecipes(){
+  const q = norm(query), groups = new Map();
+  for(const r of db.recipes){
+    const k = norm(r.dish);
+    if(!k.includes(q)) continue;
+    if(!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r);
+  }
+  const sorted = [...groups].sort((a, b) => a[0].localeCompare(b[0], 'ar'));
+  $('#list').innerHTML = sorted.map(([, rs]) => `<section class="dish"><h2>${esc(rs[0].dish)} <span>(عدد النسخ: ${rs.length})</span></h2><div class="cards">${
+    rs.sort((a, b) => a.rest.localeCompare(b.rest, 'ar')).map(r => { const c = costRecipe(r, db.materials);
+      return `<a class="card" href="#/recipe/${encodeURIComponent(r.id)}"><b>${esc(r.rest)}</b>${tag(r)}<div class="nums"><div><span>تكلفة الحصة</span><strong>${money(c.portion)}</strong></div><div><span>سعر البيع</span><strong>${money(r.price)}</strong></div><div><span>فود كوست</span><strong>${pct(c.foodCost)}</strong></div></div>${c.missing.length ? '<span class="tag">التكلفة ناقصة</span>' : ''}</a>`;
+    }).join('')}</div></section>`).join('') || `<div class="box empty">${q ? 'لا يوجد صنف بهذا الاسم.' : 'لا توجد وصفات بعد. اضغط «وصفة جديدة» للبدء.'}</div>`;
+}
+const sumHTML = (c, price) => `<div><span>تكلفة الوصفة</span><strong>${money(c.total)}</strong></div><div><span>تكلفة الحصة</span><strong>${money(c.portion)}</strong></div><div><span>سعر بيع الحصة</span><strong>${money(price)}</strong></div><div><span>نسبة الفود كوست</span><strong class="key">${pct(c.foodCost)}</strong></div>`;
+function recipePage(r){
+  const c = costRecipe(r, db.materials), e = encodeURIComponent(r.id);
+  app.innerHTML = `<div class="top"><div><h1>${esc(r.dish)}${tag(r)}</h1><div>${esc(r.rest)}، عدد الحصص: ${plain(r.portions)}</div></div>
+    <div class="acts"><a class="btn pri" href="#/edit/${e}">تعديل</a><a class="btn" href="#/copy/${e}">نسخ لمطعم آخر</a><button class="del" id="rDel">حذف</button></div></div>
+    ${r.demo ? '<div class="note">هذه وصفة تجريبية وأسعارها ليست حقيقية.</div>' : ''}${missNote(c)}
+    <div class="box sum">${sumHTML(c, r.price)}</div>
+    <div class="two"><div>${Object.keys(CATS).map(k => { const xs = r.ings.filter(i => mat(i.mid).cat === k);
+      return xs.length ? `<div class="box"><h2>${CATS[k]}</h2><table><thead><tr><th>الخامة</th><th class="n">جرام</th><th class="n">التكلفة</th></tr></thead><tbody>${xs.map(i => `<tr><td>${esc(mat(i.mid).name)}</td><td class="n">${plain(i.g)}</td><td class="n">${money(lineCost(mat(i.mid), i.g))}</td></tr>`).join('')}</tbody></table></div>` : ''; }).join('')}</div>
+    <div class="box"><h2>خطوات التحضير</h2>${r.steps.length ? `<ol>${r.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : '<p class="hint">لم تُكتب خطوات.</p>'}</div></div>`;
+  $('#rDel').onclick = () => { if(confirm(`تحذف وصفة «${r.dish}» الخاصة بـ «${r.rest}»؟`)){ db.recipes = db.recipes.filter(x => x.id !== r.id); done('تم الحذف'); go('#/'); } };
+}
+
+/* ===== إضافة وتعديل وصفة ===== */
+function editPage(r, copy){
+  draft = r ? {id: copy ? uid() : r.id, dish:r.dish, rest: copy ? '' : r.rest, portions:String(r.portions), price: r.price == null ? '' : String(r.price), steps:r.steps.join('\n'), ings:r.ings.map(i => ({cat:mat(i.mid).cat, mid:i.mid, g:String(i.g)}))}
+            : {id:uid(), dish:'', rest:'', portions:'', price:'', steps:'', ings:[]};
+  const opts = f => [...new Set(db.recipes.map(x => x[f]))].map(v => `<option value="${esc(v)}">`).join('');
+  app.innerHTML = `<form id="rf" novalidate><div class="top"><h1>${copy ? 'نسخة لمطعم آخر' : r ? 'تعديل وصفة' : 'وصفة جديدة'}</h1><div class="acts"><button class="pri">حفظ الوصفة</button><a class="btn" href="${r ? '#/recipe/' + encodeURIComponent(r.id) : '#/'}">إلغاء</a></div></div>
+    <div id="rErr" class="note err" role="alert" hidden></div>
+    <div class="box fields"><label>اسم الصنف<input data-f="dish" list="dl1" autocomplete="off"></label><label>المطعم<input data-f="rest" list="dl2" autocomplete="off"></label>
+    <label>عدد الحصص<input data-f="portions" inputmode="decimal" autocomplete="off"></label><label>سعر بيع الحصة <small>(قبل الضريبة)</small><input data-f="price" inputmode="decimal" autocomplete="off"></label></div>
+    <datalist id="dl1">${opts('dish')}</datalist><datalist id="dl2">${opts('rest')}</datalist>
+    <div class="box sum" id="live"></div>
+    <p class="hint">اكتب الوزن الصافي بعد التنظيف بالجرام، والتطبيق يضيف الهدر على التكلفة.</p><div id="ings"></div>
+    <div class="box"><label>خطوات التحضير <small>(كل خطوة في سطر)</small><textarea data-f="steps"></textarea></label></div></form>`;
+  app.querySelectorAll('[data-f]').forEach(e => { e.value = draft[e.dataset.f]; e.oninput = () => { draft[e.dataset.f] = e.value; dirty = true; live(); }; });
+  $('#rf').onsubmit = e => { e.preventDefault(); saveRecipe(); };
+  $('#rf').onkeydown = e => { if(e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); };
+  drawIngs(); live();
+}
+function drawIngs(){
+  $('#ings').innerHTML = Object.keys(CATS).map(k => `<div class="box"><h2>${CATS[k]}</h2>${draft.ings.map((i, n) => i.cat !== k ? '' :
+    `<div class="row"><select data-m="${n}" aria-label="الخامة"><option value="">اختر الخامة</option>${db.materials.filter(m => m.cat === k).sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(m => `<option value="${esc(m.id)}"${m.id === i.mid ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}<option value="__new">+ خامة جديدة</option></select><input data-g="${n}" value="${esc(i.g)}" inputmode="decimal" placeholder="جرام" aria-label="الوزن بالجرام" autocomplete="off"><span class="c" data-c="${n}"></span><button type="button" data-x="${n}" aria-label="حذف الخامة من الوصفة">✕</button></div>`).join('')}
+    <button type="button" data-add="${k}">+ إضافة ${CATS[k]}</button></div>`).join('');
+  const on = (a, ev, fn) => $('#ings').querySelectorAll(`[data-${a}]`).forEach(e => e[ev] = () => fn(e, e.dataset[a]));
+  on('m', 'onchange', (e, n) => {
+    const row = draft.ings[n];
+    if(e.value === '__new'){ e.value = row.mid; materialDialog(null, row.cat, m => { row.mid = m.id; row.cat = m.cat; dirty = true; drawIngs(); live(); }); return; }
+    row.mid = e.value; dirty = true; live();
+  });
+  on('g', 'oninput', (e, n) => { draft.ings[n].g = e.value; dirty = true; live(); });
+  on('x', 'onclick', (e, n) => { draft.ings.splice(n, 1); dirty = true; drawIngs(); live(); });
+  on('add', 'onclick', (e, k) => { draft.ings.push({cat:k, mid:'', g:''}); dirty = true; drawIngs(); live(); $(`[data-m="${draft.ings.length - 1}"]`).focus(); });
+}
+function live(){
+  const ings = draft.ings.filter(i => i.mid && parseNum(i.g) != null).map(i => ({mid:i.mid, g:parseNum(i.g)}));
+  const price = parseNum(draft.price), c = costRecipe({ings, portions:parseNum(draft.portions), price}, db.materials);
+  $('#live').innerHTML = sumHTML(c, price) + (c.missing.length ? '<span class="tag">التكلفة ناقصة: خامة بدون سعر</span>' : '');
+  draft.ings.forEach((i, n) => { const g = parseNum(i.g); $(`[data-c="${n}"]`).textContent = i.mid && g != null && mat(i.mid) && mat(i.mid).price != null ? fmt(lineCost(mat(i.mid), g)) : '—'; });
+}
+function saveRecipe(){
+  const d = draft, errs = [], portions = parseNum(d.portions), price = d.price.trim() ? parseNum(d.price) : null;
+  const rows = d.ings.filter(i => i.mid || i.g.trim());
+  if(!d.dish.trim()) errs.push('اكتب اسم الصنف.');
+  if(!d.rest.trim()) errs.push('اكتب اسم المطعم.');
+  if(!(portions > 0)) errs.push('اكتب عدد الحصص رقماً أكبر من صفر.');
+  if(d.price.trim() && !(price > 0)) errs.push('سعر البيع غير صحيح.');
+  if(!rows.length) errs.push('أضف مكوناً واحداً على الأقل.');
+  if(rows.some(i => !mat(i.mid) || !(parseNum(i.g) > 0))) errs.push('كل مكون يحتاج خامة ووزناً بالجرام أكبر من صفر.');
+  $('#rErr').hidden = !errs.length; $('#rErr').innerHTML = errs.join('<br>');
+  if(errs.length){ scrollTo(0, 0); return; }
+  const rec = {id:d.id, dish:d.dish.trim(), rest:d.rest.trim(), portions, price, ings:rows.map(i => ({mid:i.mid, g:parseNum(i.g)})), steps:d.steps.split('\n').map(s => s.trim()).filter(Boolean), demo:false};
+  if(db.recipes.some(x => x.id !== rec.id && norm(x.dish) === norm(rec.dish) && norm(x.rest) === norm(rec.rest)) && !confirm(`«${rec.dish}» موجودة بالفعل في «${rec.rest}». تحفظها كوصفة ثانية؟`)) return;
+  const n = db.recipes.findIndex(x => x.id === rec.id);
+  if(n < 0) db.recipes.push(rec); else db.recipes[n] = rec;
+  dirty = false; draft = null; done('تم حفظ الوصفة'); go('#/recipe/' + encodeURIComponent(rec.id));
+}
+
+/* ===== أسعار الخامات ===== */
+function pricesPage(){
+  app.innerHTML = `<div class="top"><h1>أسعار الخامات</h1><div class="acts"><button class="pri" id="mAdd">+ خامة جديدة</button></div></div>
+    <p class="hint">السعر الفعلي = سعر الشراء ÷ (1 − نسبة الهدر). مثال: كيلو بـ 18 وهدره 25% سعره الفعلي 24.</p>
+    ${Object.keys(CATS).map(k => { const ms = db.materials.filter(m => m.cat === k).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+      return `<div class="box"><h2>${CATS[k]}</h2>${ms.length ? `<div class="scroll"><table><thead><tr><th>الخامة</th><th class="n">سعر الكيلو</th><th class="n">الهدر</th><th class="n">السعر الفعلي</th><th></th></tr></thead><tbody>${ms.map(m => `<tr><td>${esc(m.name)}${tag(m)}</td><td class="n">${m.price == null ? '<span class="tag">بدون سعر</span>' : money(m.price)}</td><td class="n"><bdi dir="ltr">${plain(m.waste)}%</bdi></td><td class="n">${money(netPrice(m))}</td><td class="n"><button data-id="${esc(m.id)}">تعديل</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">لا توجد خامات في هذا القسم.</p>'}</div>`; }).join('')}
+    <div class="box"><label>العملة<input id="cur" maxlength="10" value="${esc(db.currency)}"></label></div>`;
+  $('#mAdd').onclick = () => materialDialog(null, 'protein', render);
+  app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => materialDialog(mat(b.dataset.id), null, render));
+  $('#cur').onchange = e => { db.currency = e.target.value.trim() || 'ر.س'; done('تم الحفظ'); render(); };
+}
+$('#matForm').elements.cat.innerHTML = Object.keys(CATS).map(k => `<option value="${k}">${CATS[k]}</option>`).join('');
+function materialDialog(m, cat, after){
+  const f = $('#matForm'), el = f.elements, dlg = $('#matDlg');
+  const fail = t => { $('#matErr').textContent = t; $('#matErr').hidden = false; };
+  $('#matErr').hidden = true; $('#matTitle').textContent = m ? 'تعديل خامة' : 'خامة جديدة'; $('#matDel').hidden = !m;
+  el.name.value = m ? m.name : ''; el.cat.value = m ? m.cat : cat;
+  el.price.value = m && m.price != null ? m.price : ''; el.waste.value = m ? m.waste : '0';
+  f.onsubmit = e => {
+    e.preventDefault();
+    const name = el.name.value.trim(), price = el.price.value.trim() ? parseNum(el.price.value) : null, waste = el.waste.value.trim() ? parseNum(el.waste.value.replace(/[%٪]/g, '')) : 0;
+    if(!name) return fail('اكتب اسم الخامة.');
+    if(db.materials.some(x => (!m || x.id !== m.id) && norm(x.name) === norm(name))) return fail('هذه الخامة موجودة بالفعل في القائمة.');
+    if(el.price.value.trim() && price == null) return fail('السعر غير صحيح.');
+    if(waste == null || waste >= 100) return fail('نسبة الهدر لازم تكون من 0 إلى أقل من 100.');
+    const rec = {id: m ? m.id : uid(), name, cat:el.cat.value, price, waste, demo:false};
+    const n = db.materials.findIndex(x => x.id === rec.id);
+    if(n < 0) db.materials.push(rec); else db.materials[n] = rec;
+    done('تم حفظ الخامة'); dlg.close(); after(rec);
+  };
+  $('#matCancel').onclick = () => dlg.close();
+  $('#matDel').onclick = () => {
+    const used = db.recipes.filter(r => r.ings.some(i => i.mid === m.id));
+    if(used.length) return fail('لا يمكن حذفها لأنها مستخدمة في: ' + used.map(r => `${r.dish} (${r.rest})`).join('، '));
+    if(!confirm(`تحذف «${m.name}»؟`)) return;
+    db.materials = db.materials.filter(x => x.id !== m.id); done('تم الحذف'); dlg.close(); after();
+  };
+  dlg.showModal();
+}
+
+/* ===== النسخة الاحتياطية ===== */
+function backupPage(){
+  app.innerHTML = `<div class="top"><h1>النسخة الاحتياطية</h1></div>
+    <p>بياناتك محفوظة داخل متصفح هذا الجهاز فقط: ${db.recipes.length} وصفة و${db.materials.length} خامة. لو مسحت بيانات المتصفح ستضيع، فنزّل نسخة بعد كل تعديل مهم.</p>
+    <div class="two" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))"><div class="box"><h2>تصدير</h2><button class="pri" id="exp">تنزيل ملف النسخة الاحتياطية</button>
+    <p class="hint">لو التنزيل لم يعمل، انسخ النص واحفظه في الملاحظات أو أرسله لنفسك.</p><button id="cp">نسخ البيانات كنص</button></div>
+    <div class="box"><h2>استيراد</h2><label>اختر ملف النسخة الاحتياطية<input type="file" id="imp"></label><p class="hint">الاستيراد يستبدل كل البيانات الحالية.</p>
+    <label>أو الصق نص البيانات هنا<textarea id="tx" style="min-height:90px" dir="ltr"></textarea></label><button id="impTx" style="margin-top:8px">استيراد النص</button></div></div>`;
+  const text = () => JSON.stringify(db, null, 1);
+  $('#exp').onclick = () => {
+    const d = new Date(), p = n => String(n).padStart(2, '0'), a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text()], {type:'application/json'}));
+    a.download = `recipes-backup-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.json`;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  };
+  $('#cp').onclick = async () => {
+    try{ await navigator.clipboard.writeText(text()); toast('تم نسخ البيانات'); }
+    catch(e){
+      const t = document.createElement('textarea'); t.value = text(); document.body.append(t); t.select();
+      const ok = document.execCommand('copy'); t.remove(); toast(ok ? 'تم نسخ البيانات' : 'المتصفح منع النسخ');
+    }
+  };
+  $('#imp').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return;
+    let t; try{ t = await f.text(); }catch(_){ return alert('تعذّرت قراءة الملف.'); } restore(t); };
+  $('#impTx').onclick = () => restore($('#tx').value);
+}
+function restore(t){
+  let d;
+  try{ d = JSON.parse(t.replace(/^\uFEFF/, '').trim()); }catch(e){ return alert('لم يتم الاستيراد: الملف أو النص ليس نسخة احتياطية سليمة. بياناتك الحالية كما هي.'); }
+  try{ d = checkBackup(d); }catch(e){ return alert('لم يتم الاستيراد: ' + e.message + ' بياناتك الحالية كما هي.'); }
+  if(!confirm(`النسخة فيها ${d.recipes.length} وصفة و${d.materials.length} خامة، وستحل محل بياناتك الحالية (${db.recipes.length} وصفة و${db.materials.length} خامة). تكمل؟`)) return;
+  db = d; done('تم الاستيراد'); go('#/');
+}
+route();
+</script>
+</body>
+</html>
