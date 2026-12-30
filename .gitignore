@@ -1,0 +1,4 @@
+# بيانات العمل لا تُرفع للمستودع
+*.xlsx
+*.xls
+recipes-backup-*.json
