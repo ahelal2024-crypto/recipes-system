@@ -57,7 +57,7 @@ tbody tr:last-child td{border-bottom:0}
 ol{margin:0;padding-inline-start:26px}
 ol li{padding:7px 4px;font-size:1.08rem}
 .fields{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
-.row{display:grid;grid-template-columns:1fr 130px 90px 48px;gap:8px;align-items:center;margin-bottom:8px}
+.row{display:grid;grid-template-columns:1fr 120px 48px 90px 48px;gap:8px;align-items:center;margin-bottom:8px}
 .row .c{text-align:end;font-variant-numeric:tabular-nums}
 .row button{padding:0;min-width:46px;color:var(--bad)}
 .empty{text-align:center;padding:44px 20px;color:var(--soft)}
@@ -65,8 +65,11 @@ dialog{border:0;border-radius:14px;padding:22px;width:min(480px,94vw);color:var(
 dialog::backdrop{background:#0008}
 dialog label{margin-bottom:12px}
 #toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--dark);color:#fff;padding:10px 22px;border-radius:10px;z-index:9}
-@media(max-width:760px){.two,.fields{grid-template-columns:minmax(0,1fr)}.row{grid-template-columns:minmax(0,1fr) 84px 46px}.row .c{display:none}main{padding-inline:14px}}
+@media(max-width:760px){.two,.fields{grid-template-columns:minmax(0,1fr)}.row{grid-template-columns:minmax(0,1fr) 78px 40px 46px}.row .c{display:none}main{padding-inline:14px}}
 #prev{scroll-margin-top:90px}
+.kind{background:#dff0ea;color:var(--brand)}
+.subs{margin:34px 0 16px;padding-top:20px;border-top:2px solid var(--line)}
+main a:not(.btn,.card){color:var(--brand)}
 #print li span{display:block}
 .ask{display:grid;grid-template-columns:1fr 200px;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
 .bulk{margin-bottom:12px}
@@ -104,7 +107,8 @@ button:disabled{opacity:.6;cursor:default}
 <div id="matErr" class="note err" role="alert" hidden></div>
 <label>اسم الخامة<input name="name" autocomplete="off"></label>
 <label>القسم<select name="cat"></select></label>
-<label>سعر شراء الكيلو<input name="price" inputmode="decimal" autocomplete="off"></label>
+<label>تُشترى بـ<select name="unit"></select></label>
+<label><span id="matPrice"></span><input name="price" inputmode="decimal" autocomplete="off"></label>
 <label>نسبة الهدر % <small>(عظم، قشر، تنظيف… لو مفيش اكتب 0)</small><input name="waste" inputmode="decimal" autocomplete="off"></label>
 <div class="acts"><button class="pri">حفظ</button><button type="button" id="matCancel">إلغاء</button><button type="button" class="del" id="matDel">حذف</button></div>
 </form></dialog>
@@ -140,7 +144,11 @@ SOFTWARE.
 'use strict';
 /* ===== الحسابات (تختبرها tests/calc.test.js) ===== */
 //CALC-START
-const CATS = {protein:'بروتين', veg:'خضار', grocery:'بقالة', spice:'بهارات'};
+const CATS = {protein:'بروتين', veg:'خضار', grocery:'بقالة', spice:'بهارات', pack:'تغليف'};
+const GROUPS = {...CATS, sub:'وصفات فرعية'};
+// وحدة الخامة تحدد وحدة الكمية في الوصفة ووحدة السعر: جرام/كيلو، ملي/لتر، حبة/حبة. الخامات القديمة بدون وحدة = جرام
+const UNITS = {g:['جرام','كيلو',1000], ml:['ملي','لتر',1000], pc:['حبة','حبة',1]};
+const unitOf = m => m && m.unit || 'g';
 
 // يقبل 1500 و ١٥٠٠ و 1,500 و 12.5 و ١٢٫٥ ، ويرجع null لو النص ليس رقماً موجباً أو صفراً
 function parseNum(v){
@@ -157,26 +165,47 @@ function norm(s){
     .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
     .replace(/\s+/g, ' ').trim();
 }
-// سعر الكيلو الصافي بعد الهدر = سعر الشراء ÷ (1 − نسبة الهدر)
+// سعر الكيلو أو اللتر أو الحبة الصافي بعد الهدر = سعر الشراء ÷ (1 − نسبة الهدر)
 function netPrice(m){ return !m || m.price == null ? null : m.price / (1 - m.waste / 100); }
-// الجرامات في الوصفة = الوزن الصافي بعد التنظيف
-function lineCost(m, grams){ const p = netPrice(m); return p == null ? null : grams / 1000 * p; }
-function costRecipe(r, materials){
-  let total = 0; const missing = [];
-  for(const i of r.ings){
-    const m = materials.find(x => x.id === i.mid), c = lineCost(m, i.g);
-    if(c == null) missing.push(m ? m.name : 'خامة محذوفة'); else total += c;
-  }
-  const portion = r.portions > 0 ? total / r.portions : null;
-  return {total, portion, foodCost: portion != null && r.price > 0 ? portion / r.price * 100 : null, missing};
+// الكمية في الوصفة = الصافي بعد التنظيف
+function lineCost(m, qty){ const p = netPrice(m); return p == null ? null : qty / UNITS[unitOf(m)][2] * p; }
+// تكلفة الوصفة، ومعها تكلفة أي وصفة فرعية داخلها: تكلفة جرام الفرعية = تكلفة مكوناتها ÷ وزنها الصافي بعد الطبخ
+function costRecipe(r, materials, recipes = [], path = [], memo = new Map()){
+  if(r.id != null && memo.has(r.id)) return memo.get(r.id);
+  let total = 0; const missing = new Set(), missMats = new Set(), here = [...path, r.id];
+  const lines = r.ings.map(i => {
+    if(i.rid){
+      const s = recipes.find(x => x.id === i.rid);
+      if(!s || !s.sub || here.includes(s.id)){ missing.add(s ? s.dish : 'وصفة فرعية محذوفة'); return {cost:null, unit:null}; }
+      const c = costRecipe(s, materials, recipes, here, memo), cost = c.perGram == null ? null : c.perGram * i.g;
+      c.missing.forEach(x => missing.add(x)); c.missMats.forEach(x => missMats.add(x)); total += cost || 0;
+      return {cost, unit:c.perGram};
+    }
+    const m = materials.find(x => x.id === i.mid), cost = lineCost(m, i.g);
+    if(cost == null){ missing.add(m ? m.name : 'خامة محذوفة'); if(m) missMats.add(m); } else total += cost;
+    return {cost, unit:m ? m.price : null};
+  });
+  const portion = !r.sub && r.portions > 0 ? total / r.portions : null;
+  const out = {total, portion, perGram: r.sub && r.net > 0 ? total / r.net : null, foodCost: portion != null && r.price > 0 ? portion / r.price * 100 : null, missing:[...missing], missMats:[...missMats], lines};
+  if(r.id != null) memo.set(r.id, out);
+  return out;
 }
+// هل الوصفة from تصل إلى target عن طريق الوصفات الفرعية؟
+function reaches(recipes, from, target, seen = new Set()){
+  if(from === target) return true;
+  if(seen.has(from)) return false; seen.add(from);
+  const r = recipes.find(x => x.id === from);
+  return !!r && r.ings.some(i => i.rid && reaches(recipes, i.rid, target, seen));
+}
+const findCycle = recipes => recipes.find(r => r.ings.some(i => i.rid && reaches(recipes, i.rid, r.id))) || null;
+const usersOf = (recipes, id) => recipes.filter(r => r.ings.some(i => i.rid === id));
 // يفحص ملف النسخة الاحتياطية بالكامل قبل ما يلمس البيانات الحالية
 function checkBackup(d){
   const bad = m => { throw new Error(m); };
   const text = v => typeof v === 'string' && v.trim() !== '';
   const num = v => typeof v === 'number' && isFinite(v) && v >= 0;
   if(!d || d.app !== 'recipes-system' || !Array.isArray(d.materials) || !Array.isArray(d.recipes)) bad('هذا ليس ملف نسخة احتياطية من هذا التطبيق.');
-  if(d.version !== 1) bad('الملف من إصدار مختلف من التطبيق.');
+  if(d.version !== 1 && d.version !== 2) bad('الملف من إصدار مختلف من التطبيق.');
   // الترجمات اختيارية: النسخ القديمة بدونها تظل صالحة
   const trOf = (tr, one) => {
     if(tr === undefined) return {};
@@ -185,21 +214,23 @@ function checkBackup(d){
   };
   const ids = new Set(), rids = new Set();
   const materials = d.materials.map(m => {
-    if(!m || !text(m.id) || ids.has(m.id) || !text(m.name) || !Object.keys(CATS).includes(m.cat) || !(m.price === null || num(m.price)) || !num(m.waste) || m.waste >= 100) bad('الملف فيه خامة بياناتها غير سليمة.');
+    if(!m || !text(m.id) || ids.has(m.id) || !text(m.name) || !Object.keys(CATS).includes(m.cat) || !(m.price === null || num(m.price)) || !num(m.waste) || m.waste >= 100 || !(m.unit === undefined || Object.keys(UNITS).includes(m.unit))) bad('الملف فيه خامة بياناتها غير سليمة.');
     ids.add(m.id);
-    return {id:m.id, name:m.name, cat:m.cat, price:m.price, waste:m.waste, demo:m.demo === true, ...trOf(m.tr, text)};
+    return {id:m.id, name:m.name, cat:m.cat, price:m.price, waste:m.waste, demo:m.demo === true, ...(unitOf(m) !== 'g' ? {unit:m.unit} : {}), ...trOf(m.tr, text)};
   });
   const recipes = d.recipes.map(r => {
-    if(!r || !text(r.id) || rids.has(r.id) || !text(r.dish) || !text(r.rest) || !num(r.portions) || r.portions <= 0 || !(r.price === null || num(r.price)) || !Array.isArray(r.ings) || !Array.isArray(r.steps) || !r.steps.every(s => typeof s === 'string') || !r.ings.every(i => i && ids.has(i.mid) && num(i.g))) bad('الملف فيه وصفة بياناتها غير سليمة.');
+    if(!r || !text(r.id) || rids.has(r.id) || !text(r.dish) || !text(r.rest) || !num(r.portions) || r.portions <= 0 || !(r.price === null || num(r.price)) || !Array.isArray(r.ings) || !Array.isArray(r.steps) || !r.steps.every(s => typeof s === 'string') || !r.ings.every(i => i && (i.rid === undefined ? ids.has(i.mid) : i.mid === undefined && text(i.rid)) && num(i.g)) || (r.sub === true && !(num(r.net) && r.net > 0))) bad('الملف فيه وصفة بياناتها غير سليمة.');
     rids.add(r.id);
-    return {id:r.id, dish:r.dish, rest:r.rest, portions:r.portions, price:r.price, ings:r.ings.map(i => ({mid:i.mid, g:i.g})), steps:r.steps.slice(), demo:r.demo === true,
+    return {id:r.id, dish:r.dish, rest:r.rest, portions:r.portions, price:r.price, ings:r.ings.map(i => i.rid ? {rid:i.rid, g:i.g} : {mid:i.mid, g:i.g}), steps:r.steps.slice(), demo:r.demo === true, ...(r.sub === true ? {sub:true, net:r.net} : {}),
       ...trOf(r.tr, t => t && typeof t.dish === 'string' && Array.isArray(t.steps) && t.steps.length === r.steps.length && t.steps.every(s => typeof s === 'string'))};
   });
-  return {app:'recipes-system', version:1, currency: text(d.currency) ? d.currency : 'ر.س', materials, recipes};
+  if(recipes.some(r => r.ings.some(i => i.rid && !recipes.some(x => x.id === i.rid && x.sub)))) bad('الملف فيه وصفة تستخدم وصفة فرعية غير موجودة.');
+  if(findCycle(recipes)) bad('الملف فيه دوران بين الوصفات الفرعية.');
+  return {app:'recipes-system', version:2, currency: text(d.currency) ? d.currency : 'ر.س', materials, recipes};
 }
 function demoData(){
   const M = (id, name, cat, price, waste) => ({id, name, cat, price, waste, demo:true});
-  return {app:'recipes-system', version:1, currency:'ر.س',
+  return {app:'recipes-system', version:2, currency:'ر.س',
     materials:[M('d1','دجاج كامل','protein',18,25), M('d2','بصل','veg',4,10), M('d3','طماطم','veg',5,5), M('d4','رز بسمتي','grocery',10,0), M('d5','زيت نباتي','grocery',9,0), M('d6','بهارات كبسة','spice',40,0), M('d7','ملح','spice',2,0)],
     recipes:[{id:'demo', dish:'كبسة دجاج', rest:'مطعم تجريبي', portions:4, price:28, demo:true,
       ings:[['d1',1200],['d2',270],['d3',190],['d4',800],['d5',100],['d6',25],['d7',20]].map(([mid,g]) => ({mid,g})),
@@ -236,29 +267,36 @@ function remapTr(old, dish, steps){
   return out;
 }
 const countTr = tr => Object.values(tr || {}).reduce((n, t) => n + (t.dish ? 1 : 0) + t.steps.filter(Boolean).length, 0);
-function recipeLangs(r, materials){
+function recipeLangs(r, materials, recipes = []){
   const s = new Set(Object.keys(r.tr || {}));
-  for(const i of r.ings){ const m = materials.find(x => x.id === i.mid); Object.keys(m && m.tr || {}).forEach(l => s.add(l)); }
+  for(const i of r.ings){
+    if(i.rid){ const x = recipes.find(x => x.id === i.rid); for(const [l, t] of Object.entries(x && x.tr || {})) if(t.dish) s.add(l); }
+    else{ const m = materials.find(x => x.id === i.mid); Object.keys(m && m.tr || {}).forEach(l => s.add(l)); }
+  }
   return [...s].sort();
 }
 // يرجع نصوص الوصفة باللغة المطلوبة، وما ليس له ترجمة يرجع بنصه الأصلي ويُحسب في missing
-function localize(r, lang, materials){
+function localize(r, lang, materials, recipes = []){
   let missing = 0;
   const t = lang && r.tr && r.tr[lang], pick = (x, orig) => { if(x) return x; if(lang) missing++; return orig; };
   const out = {dish: pick(t && t.dish, r.dish), steps: r.steps.map((s, n) => pick(t && t.steps[n], s)),
-    ings: r.ings.map(i => { const m = materials.find(x => x.id === i.mid); return pick(m.tr && m.tr[lang], m.name); })};
+    ings: r.ings.map(i => { if(i.rid){ const s = recipes.find(x => x.id === i.rid); return pick(s.tr && s.tr[lang] && s.tr[lang].dish, s.dish); } const m = materials.find(x => x.id === i.mid); return pick(m.tr && m.tr[lang], m.name); })};
   out.missing = missing; out.dir = langDir(lang, t && (t.dish || t.steps.join('')) || out.ings.join('')); return out;
 }
 
 /* ===== استيراد Excel: التحليل والدمج (بدون أي تعديل على البيانات الحالية) ===== */
 const XL = {
-  recipes: {name:'الوصفات', cols:{dish:['الصنف','اسم الصنف'], rest:['المطعم','اسم المطعم'], portions:['عدد الحصص','الحصص'], price:['سعر بيع الحصة (قبل الضريبة)','سعر البيع']}, optional:['price']},
-  ings: {name:'المكونات', cols:{dish:['الصنف','اسم الصنف'], rest:['المطعم','اسم المطعم'], cat:['القسم'], mat:['الخامة','المكون'], g:['الوزن بالجرام','الوزن','جرام']}, optional:[]},
+  recipes: {name:'الوصفات', cols:{dish:['الصنف','اسم الصنف'], rest:['المطعم','اسم المطعم'], type:['نوع الوصفة'], portions:['عدد الحصص','الحصص'], price:['سعر بيع الحصة (قبل الضريبة)','سعر البيع'], net:['الوزن الصافي بعد الطبخ (جرام، للفرعية)','الوزن الصافي']}, optional:['price','type','net']},
+  ings: {name:'المكونات', cols:{dish:['الصنف','اسم الصنف'], rest:['المطعم','اسم المطعم'], cat:['القسم'], mat:['الخامة','المكون'], g:['الكمية','الوزن بالجرام','الوزن','جرام'], unit:['الوحدة']}, optional:['unit']},
   steps: {name:'الخطوات', cols:{dish:['الصنف','اسم الصنف'], rest:['المطعم','اسم المطعم'], no:['رقم الخطوة','الرقم'], text:['الخطوة','نص الخطوة']}, optional:['no']},
-  mats: {name:'أسعار الخامات', cols:{mat:['الخامة','اسم الخامة'], cat:['القسم'], price:['سعر الكيلو','السعر'], waste:['نسبة الهدر %','الهدر']}, optional:['waste']},
+  mats: {name:'أسعار الخامات', cols:{mat:['الخامة','اسم الخامة'], cat:['القسم'], price:['السعر','سعر الكيلو'], unit:['وحدة السعر'], waste:['نسبة الهدر %','الهدر']}, optional:['waste','unit']},
   trs: {name:'الترجمات', cols:{lang:['اللغة'], kind:['النوع'], dish:['الصنف','اسم الصنف'], rest:['المطعم','اسم المطعم'], mat:['الخامة','المكون'], no:['رقم الخطوة'], text:['الترجمة']}, optional:['kind','rest','no','mat','dish']}
 };
-const CAT_ALIASES = {protein:['بروتين','protein'], veg:['خضار','خضروات','vegetables'], grocery:['بقالة','grocery'], spice:['بهارات','توابل','spices']};
+const CAT_ALIASES = {protein:['بروتين','protein'], veg:['خضار','خضروات','vegetables'], grocery:['بقالة','grocery'], spice:['بهارات','توابل','spices'], pack:['تغليف','packaging'], sub:['وصفة فرعية','فرعية','وصفات فرعية','sub-recipe']};
+const CAT_MSG = 'بروتين أو خضار أو بقالة أو بهارات أو تغليف';
+const QTY_ALIASES = {g:['جرام','غرام','جم','g','gram'], ml:['ملي','مل','مللي','ملليلتر','ml'], pc:['حبة','قطعة','pc','piece']};
+const PRICE_ALIASES = {g:['كيلو','كجم','كيلوجرام','kg'], ml:['لتر','ليتر','l','liter'], pc:['حبة','قطعة','pc','piece']};
+const pickUnit = (table, v) => Object.keys(table).find(k => table[k].some(a => norm(a) === norm(v))) || '';
 const catOf = v => Object.keys(CAT_ALIASES).find(k => CAT_ALIASES[k].some(a => norm(a) === norm(v))) || '';
 const cell = v => { const s = String(v == null ? '' : v).replace(/[\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '').replace(/\s+/g, ' ').trim(); return /^#(N\/A|REF!|DIV\/0!|VALUE!|NAME\?|NULL!|NUM!)$/.test(s) ? '' : s; };
 const blankCell = v => String(v == null ? '' : v).trim() === ''; // خلية خطأ مثل ‎#REF!‎ ليست فارغة
@@ -276,7 +314,9 @@ function readTable(sheets, def, errors){
     if(at[k] < 0 && !def.optional.includes(k)) lost.push(names[0]);
   }
   if(lost.length){ errors.push({sheet:def.name, row:rows[0].n, msg:'أعمدة ناقصة: ' + lost.join('، ') + '. لم يُقرأ هذا الشيت.'}); return []; }
-  return rows.slice(1).map(r => { const o = {row:r.n}; for(const k in at) o[k] = at[k] < 0 ? '' : r.c[at[k]]; return o; })
+  // القالب القديم: عمود «الوزن بالجرام» أو «سعر الكيلو» يعني جرام وكيلو صراحة
+  const oldUnit = ['g','price'].some(k => at[k] >= 0 && ['الوزن بالجرام','الوزن','جرام','سعر الكيلو'].some(n => hn(n) === head[at[k]]));
+  return rows.slice(1).map(r => { const o = {row:r.n, oldUnit}; for(const k in at) o[k] = at[k] < 0 ? '' : r.c[at[k]]; return o; })
     .filter(o => Object.keys(def.cols).some(k => cell(o[k]) !== ''));
 }
 
@@ -292,28 +332,38 @@ function analyzeImport(sheets, db){
   // الخامات
   const mats = new Map();
   for(const o of T.mats){
-    const name = cell(o.mat), key = norm(name), cat = catOf(cell(o.cat)), old = dbMat.get(key);
+    const name = cell(o.mat), key = norm(name), cat = catOf(cell(o.cat)).replace('sub', ''), old = dbMat.get(key);
+    const unit = blankCell(o.unit) ? o.oldUnit ? 'g' : old ? unitOf(old) : 'g' : pickUnit(PRICE_ALIASES, cell(o.unit));
     const noPrice = blankCell(o.price), noWaste = blankCell(o.waste);
     const price = noPrice ? null : cellNum(o.price), waste = noWaste ? null : cellNum(typeof o.waste === 'number' ? o.waste : cell(o.waste).replace(/[%٪]/g, ''));
     if(!name){ err('mats', o, 'اسم الخامة فارغ.'); continue; }
     if(mats.has(key)){ err('mats', o, `الخامة «${name}» مكررة، واعتمدنا أول صف.`); continue; }
-    if(cell(o.cat) ? !cat : !old){ err('mats', o, `قسم «${name}» لازم يكون: بروتين أو خضار أو بقالة أو بهارات.`); continue; }
+    if(cell(o.cat) ? !cat : !old){ err('mats', o, `قسم «${name}» لازم يكون: ${CAT_MSG}.`); continue; }
+    if(!unit){ err('mats', o, `وحدة سعر «${name}» لازم تكون: كيلو أو لتر أو حبة.`); continue; }
+    if(old && unit !== unitOf(old)){ err('mats', o, `«${name}» سعرها في التطبيق بـ «${UNITS[unitOf(old)][1]}» وفي الملف بـ «${UNITS[unit][1]}». غيّر الوحدة من صفحة أسعار الخامات أولاً، وراجع كميات وصفاتها.`); continue; }
     if(!noPrice && price == null){ err('mats', o, `سعر «${name}» غير صحيح.`); continue; }
     if(!noWaste && (waste == null || waste >= 100)){ err('mats', o, `هدر «${name}» لازم يكون من 0 إلى أقل من 100.`); continue; }
     if(waste > 0 && waste < 1) warnings.push(`هدر «${name}» مكتوب ${waste}% أي أقل من 1%. لو تقصد ${+(waste * 100).toFixed(4)}% اكتبها ${+(waste * 100).toFixed(4)}.`);
-    mats.set(key, {key, name, cat: cat || old.cat, catGiven: !!cat, price, waste, listed:true, tr:{}});
+    mats.set(key, {key, name, cat: cat || old.cat, catGiven: !!cat, unit, price, waste, listed:true, tr:{}});
   }
 
   // الوصفات
   const recipes = [], byKey = new Map();
   for(const o of T.recipes){
     const dish = cell(o.dish), rest = cell(o.rest), portions = cellNum(o.portions), noPrice = blankCell(o.price), price = noPrice ? null : cellNum(o.price);
+    const type = norm(cell(o.type)), net = blankCell(o.net) ? null : cellNum(o.net);
     if(!dish || !rest){ err('recipes', o, !dish ? 'اسم الصنف فارغ.' : `اسم المطعم فارغ للصنف «${dish}».`); continue; }
     const key = rkey(dish, rest);
     if(byKey.has(key)){ err('recipes', o, `«${dish}» لـ «${rest}» مكررة في الملف، واعتمدنا أول صف.`); continue; }
-    const r = {key, row:o.row, dish, rest, portions, price, ings:[], stepRows:[], steps:[], nums:[], tr:{}, ok:true, matches:db.recipes.filter(x => rkey(x.dish, x.rest) === key)};
-    if(!(portions > 0)){ r.ok = false; err('recipes', o, `عدد حصص «${dish}» لازم يكون رقماً أكبر من صفر.`); }
-    if(!noPrice && !(price > 0)){ r.ok = false; err('recipes', o, `سعر بيع «${dish}» غير صحيح.`); }
+    const matches = db.recipes.filter(x => rkey(x.dish, x.rest) === key);
+    // نوع فارغ: فرعية لو كتب وزناً صافياً أو لو الموجودة فرعية
+    const sub = type ? ['وصفة فرعية','فرعية','sub-recipe'].some(x => norm(x) === type) : net != null || (matches.length > 0 && matches.every(m => m.sub));
+    const r = {key, row:o.row, dish, rest, sub, net: sub ? net : null, portions: sub ? 1 : portions, price: sub ? null : price, ings:[], stepRows:[], steps:[], nums:[], tr:{}, ok:true, matches};
+    if(type && !sub && !['صنف','صنف للبيع','dish'].some(x => norm(x) === type)){ r.ok = false; err('recipes', o, `نوع «${dish}» لازم يكون: صنف أو وصفة فرعية.`); }
+    if(sub && !(net > 0)){ r.ok = false; err('recipes', o, `الوصفة الفرعية «${dish}» تحتاج الوزن الصافي بعد الطبخ بالجرام، أكبر من صفر.`); }
+    if(!sub && matches.some(m => m.sub && usersOf(db.recipes, m.id).length)){ r.ok = false; err('recipes', o, `«${dish}» وصفة فرعية مستخدمة في وصفات عندك، ولا يمكن تحويلها إلى صنف.`); }
+    if(!sub && !(portions > 0)){ r.ok = false; err('recipes', o, `عدد حصص «${dish}» لازم يكون رقماً أكبر من صفر.`); }
+    if(!sub && !noPrice && !(price > 0)){ r.ok = false; err('recipes', o, `سعر بيع «${dish}» غير صحيح.`); }
     recipes.push(r); byKey.set(key, r);
   }
   const owner = (k, o) => {
@@ -327,10 +377,23 @@ function analyzeImport(sheets, db){
     const r = owner('ings', o); if(!r) continue;
     const name = cell(o.mat), key = norm(name), g = cellNum(o.g), cat = catOf(cell(o.cat)), known = mats.get(key) || dbMat.get(key), bad = m => { r.ok = false; err('ings', o, m); };
     if(!name){ bad('اسم الخامة فارغ.'); continue; }
-    if(cell(o.cat) ? !cat : !known){ bad(`قسم «${name}» لازم يكون: بروتين أو خضار أو بقالة أو بهارات.`); continue; }
-    if(!(g > 0)){ bad(`وزن «${name}» لازم يكون رقماً بالجرام أكبر من صفر.`); continue; }
-    if(!mats.has(key)) mats.set(key, {key, name, cat: known ? known.cat : cat, catGiven:false, price:null, waste:null, listed:false, tr:{}});
-    const m = mats.get(key);
+    const unit = blankCell(o.unit) ? '' : pickUnit(QTY_ALIASES, cell(o.unit));
+    if(!blankCell(o.unit) && !unit){ bad(`وحدة «${name}» لازم تكون: جرام أو ملي أو حبة.`); continue; }
+    if(cat === 'sub'){
+      // نفضّل فرعية نفس المطعم، وإلا أي فرعية وحيدة بنفس الاسم
+      const named = [...recipes.filter(x => norm(x.dish) === key).map(x => ({file:x.key, rest:x.rest, sub:x.sub})), ...db.recipes.filter(x => norm(x.dish) === key && !byKey.has(rkey(x.dish, x.rest))).map(x => ({id:x.id, rest:x.rest, sub:x.sub}))];
+      const subs = named.filter(x => x.sub), own = subs.filter(x => norm(x.rest) === norm(r.rest)), found = own.length ? own : subs;
+      if(!found.length){ bad(named.length ? `«${name}» موجودة لكنها ليست وصفة فرعية.` : `الوصفة الفرعية «${name}» غير موجودة في الملف ولا في التطبيق.`); continue; }
+      if(found.length > 1){ bad(`فيه أكثر من وصفة فرعية باسم «${name}». غيّر اسم واحدة منها أو أضفها لنفس المطعم.`); continue; }
+      if(unit && unit !== 'g'){ bad(`كمية الوصفة الفرعية «${name}» لازم تكون بالجرام.`); continue; }
+      if(!(g > 0)){ bad(`كمية «${name}» لازم تكون رقماً أكبر من صفر.`); continue; }
+      r.ings.push({ref:found[0], g}); continue;
+    }
+    if(cell(o.cat) ? !cat : !known){ bad(`قسم «${name}» لازم يكون: ${CAT_MSG}.`); continue; }
+    if(!(g > 0)){ bad(`كمية «${name}» لازم تكون رقماً أكبر من صفر.`); continue; }
+    if(!mats.has(key)) mats.set(key, {key, name, cat: known ? known.cat : cat, unit: known ? unitOf(known) : unit || 'g', catGiven:false, price:null, waste:null, listed:false, tr:{}});
+    const m = mats.get(key), want = unit || (o.oldUnit ? 'g' : m.unit);
+    if(want !== m.unit){ bad(`«${name}» سعرها بـ «${UNITS[m.unit][1]}»، فالكمية لازم تكون بـ «${UNITS[m.unit][0]}» وليس «${UNITS[want][0]}».`); continue; }
     if(cat && cat !== m.cat) warnings.push(`«${name}» مكتوبة ${CATS[cat]} في صف ${o.row} من المكونات، لكن قسمها ${CATS[m.cat]}، وستظهر تحت ${CATS[m.cat]}.`);
     r.ings.push({key, g});
   }
@@ -353,6 +416,15 @@ function analyzeImport(sheets, db){
     if(!r.steps.length && r.ok) warnings.push(`«${r.dish}» لـ «${r.rest}» ليس لها خطوات في الملف.`);
   }
 
+  // منع الدوران داخل الملف، ثم إيقاف أي وصفة تعتمد على فرعية بها خطأ
+  const kids = r => r.ings.filter(i => i.ref && i.ref.file).map(i => byKey.get(i.ref.file));
+  const loops = r => { const seen = new Set(), go = x => kids(x).some(k => k === r || (!seen.has(k) && (seen.add(k), go(k)))); return go(r); };
+  for(const r of recipes.filter(loops)){ r.ok = false; err('recipes', r, `«${r.dish}» تدخل في مكونات نفسها عن طريق الوصفات الفرعية (دوران).`); }
+  for(let again = true; again;){
+    again = false;
+    for(const r of recipes) if(r.ok && kids(r).some(k => !k.ok)){ r.ok = false; again = true; err('recipes', r, `«${r.dish}» تستخدم وصفة فرعية بها خطأ: ${kids(r).filter(k => !k.ok).map(k => k.dish).join('، ')}.`); }
+  }
+
   // الترجمات: الخامة تُترجم مرة واحدة لكل الوصفات، والاسم والخطوات لكل وصفة
   const dbTr = new Map();
   for(const o of T.trs){
@@ -366,8 +438,8 @@ function analyzeImport(sheets, db){
       if(!mat){ err('trs', o, 'اسم الخامة فارغ.'); continue; }
       if(!mats.has(key)){
         const m = dbMat.get(key);
-        if(!m){ err('trs', o, `الخامة «${mat}» غير موجودة.`); continue; }
-        mats.set(key, {key, name:m.name, cat:m.cat, catGiven:false, price:null, waste:null, listed:false, tr:{}});
+        if(!m){ err('trs', o, `الخامة «${mat}» غير موجودة. لو هي وصفة فرعية اكتب النوع «الاسم» واسمها في خانة الصنف.`); continue; }
+        mats.set(key, {key, name:m.name, cat:m.cat, unit:unitOf(m), catGiven:false, price:null, waste:null, listed:false, tr:{}});
       }
       const tr = mats.get(key).tr;
       if(tr[lang] && tr[lang] !== text) err('trs', o, `ترجمة «${mat}» (${langName(lang)}) مكررة، واعتمدنا أول ترجمة.`); else tr[lang] = text;
@@ -391,12 +463,12 @@ function analyzeImport(sheets, db){
 
   // الأسئلة: أي شيء موجود ومختلف لا يتغير إلا باختيار المستخدم
   const asks = [], show = v => v == null ? 'بدون سعر' : v;
-  for(const r of recipes) if(r.ok && r.matches.length) asks.push({id:'r:' + r.key, type:'recipe', title:`${r.dish} (${r.rest})`, lines:['موجودة عندك بالفعل لنفس المطعم.'],
+  for(const r of recipes) if(r.ok && r.matches.length) asks.push({id:'r:' + r.key, type:'recipe', title:`${r.dish} (${r.rest})`, lines:['موجودة عندك بالفعل لنفس المطعم.', ...(r.matches.some(m => usersOf(db.recipes, m.id).length) ? ['مستخدمة داخل وصفات أخرى، والتحديث يغيّر تكلفتها.'] : [])],
     options:[...r.matches.map((m, n) => ['u:' + m.id, r.matches.length > 1 ? `تحديث النسخة ${n + 1}` : 'تحديث الموجودة']), ['copy','نسخة جديدة'], ['skip','تخطّي']]});
   for(const m of mats.values()){
     const old = dbMat.get(m.key), lines = []; if(!old) continue;
     if(old.price != null){
-      if(m.price != null && m.price !== old.price) lines.push(`سعر الكيلو: ${show(old.price)} ← ${m.price}`);
+      if(m.price != null && m.price !== old.price) lines.push(`سعر ال${UNITS[m.unit][1]}: ${show(old.price)} ← ${m.price}`);
       if(m.waste != null && m.waste !== old.waste) lines.push(`الهدر: ${old.waste}% ← ${m.waste}%`);
     }
     if(m.catGiven && m.cat !== old.cat) lines.push(`القسم: ${CATS[old.cat]} ← ${CATS[m.cat]}`);
@@ -421,12 +493,12 @@ function applyImport(plan, choices, db, makeId, preview){
   if(!preview && plan.asks.some(a => !a.options.some(o => o[0] === choices[a.id]))) throw new Error('فيه أسئلة لسه من غير إجابة.');
   const out = JSON.parse(JSON.stringify(db)), idOf = new Map(out.materials.map(m => [norm(m.name), m]));
   const n = {added:0, updated:0, copied:0, skipped:0, mats:0, tr:0}, act = r => !r.ok ? 'skip' : !r.matches.length ? 'new' : choices['r:' + r.key] || 'copy';
-  const used = new Set(); plan.recipes.forEach(r => { if(act(r) !== 'skip') r.ings.forEach(i => used.add(i.key)); });
+  const used = new Set(); plan.recipes.forEach(r => { if(act(r) !== 'skip') r.ings.forEach(i => i.key && used.add(i.key)); });
   for(const m of plan.mats.values()){
     let c = idOf.get(m.key);
     if(!c){
       if(!m.listed && !used.has(m.key)) continue;
-      c = {id:makeId(), name:m.name, cat:m.cat, price:m.price, waste:m.waste == null ? 0 : m.waste, demo:false};
+      c = {id:makeId(), name:m.name, cat:m.cat, price:m.price, waste:m.waste == null ? 0 : m.waste, demo:false, ...(m.unit !== 'g' ? {unit:m.unit} : {})};
       out.materials.push(c); idOf.set(m.key, c); n.mats++;
       if(Object.keys(m.tr).length){ c.tr = {...m.tr}; n.tr += Object.keys(m.tr).length; }
       continue;
@@ -445,29 +517,35 @@ function applyImport(plan, choices, db, makeId, preview){
       r.tr = {...r.tr, [l]:{dish:pick(c.dish, t.dish), steps:r.steps.map((_, i) => pick(c.steps[i], t.steps[i]))}};
     }
   };
+  // نحدد رقم كل وصفة أولاً حتى تشير الوصفات لبعضها بأي ترتيب
+  const target = new Map(plan.recipes.map(r => { const a = act(r); return [r.key, a === 'skip' ? (r.matches[0] || {}).id : a.startsWith('u:') ? a.slice(2) : makeId()]; }));
   const results = plan.recipes.map(r => {
     const a = act(r); if(a === 'skip'){ n.skipped++; return null; }
-    const ings = r.ings.map(i => ({mid:idOf.get(i.key).id, g:i.g})), at = a.startsWith('u:') ? out.recipes.findIndex(x => x.id === a.slice(2)) : -1, old = out.recipes[at];
+    const ings = r.ings.map(i => i.ref ? {rid: i.ref.file ? target.get(i.ref.file) : i.ref.id, g:i.g} : {mid:idOf.get(i.key).id, g:i.g}), at = a.startsWith('u:') ? out.recipes.findIndex(x => x.id === a.slice(2)) : -1, old = out.recipes[at];
     // عند التحديث: السعر أو الخطوات الفارغة في الملف لا تمسح الموجود
     const steps = old && !r.steps.length ? old.steps : r.steps.slice();
-    const rec = {id: old ? old.id : makeId(), dish:r.dish, rest:r.rest, portions:r.portions, price: old && r.price == null ? old.price : r.price, ings, steps, demo:false};
+    const rec = {id:target.get(r.key), dish:r.dish, rest:r.rest, portions:r.portions, price: old && !r.sub && r.price == null ? old.price : r.price, ings, steps, demo:false, ...(r.sub ? {sub:true, net:r.net} : {})};
     const kept = old ? remapTr(old, r.dish, steps) : {}; if(Object.keys(kept).length) rec.tr = kept;
     mergeTr(rec, r.tr, true);
     if(old){ out.recipes[at] = rec; n.updated++; } else { out.recipes.push(rec); r.matches.length ? n.copied++ : n.added++; }
     return rec;
   });
   for(const [id, tr] of plan.dbTr) mergeTr(out.recipes.find(x => x.id === id), tr, choices['t:' + id] === 'update');
-  return {db:checkBackup(out), n, results};
+  // تحديث وصفة موجودة قد يعمل دوراناً مع وصفات خارج الملف، أو يتخطى فرعية لسه مش فرعية عندك
+  const loop = findCycle(out.recipes), lost = out.recipes.find(r => r.ings.some(i => i.rid && !out.recipes.some(x => x.id === i.rid && x.sub)));
+  const problem = loop ? `اختياراتك تجعل «${loop.dish}» تدخل في مكونات نفسها. اختر «نسخة جديدة» أو «تخطّي» بدل التحديث.` : lost ? `«${lost.dish}» تستخدم وصفة فرعية اخترت تخطّيها وهي ليست فرعية عندك.` : '';
+  if(problem && !preview) throw new Error(problem);
+  return {db: problem ? out : checkBackup(out), n, results, problem};
 }
 //CALC-END
 
 /* ===== الحفظ ===== */
-const KEY = 'recipes-system-v1', $ = s => document.querySelector(s), app = $('#app');
+const KEY = 'recipes-system-v2', OLD_KEY = 'recipes-system-v1', $ = s => document.querySelector(s), app = $('#app');
 let db, dirty = false, draft = null, curHash = null, query = '';
 function storeWarn(t){ $('#storeWarn').textContent = t; $('#storeWarn').hidden = false; }
 function load(){
   let raw;
-  try{ raw = localStorage.getItem(KEY); }
+  try{ raw = localStorage.getItem(KEY); if(raw == null) raw = localStorage.getItem(OLD_KEY); } // بيانات الإصدار السابق تُقرأ وتبقى كما هي
   catch(e){ storeWarn('المتصفح لا يسمح بالحفظ عند فتح الملف بهذه الطريقة: أي تعديل سيضيع عند الإغلاق. نزّل نسخة احتياطية قبل الإغلاق، أو افتح التطبيق من رابط إنترنت.'); return demoData(); }
   if(raw == null) return demoData();
   try{ return checkBackup(JSON.parse(raw)); }
@@ -494,6 +572,9 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const fmt = (n, d = 2) => n.toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d});
 const plain = n => n.toLocaleString('en-US', {maximumFractionDigits:3});
 const money = n => n == null ? '—' : `<bdi>${fmt(n)}</bdi> ${esc(db.currency)}`;
+const gramCost = n => n == null ? '—' : `<bdi>${fmt(n, 4)}</bdi> ${esc(db.currency)}`;
+const cost = r => costRecipe(r, db.materials, db.recipes), rec = id => db.recipes.find(r => r.id === id);
+const groupOf = i => i.rid ? 'sub' : mat(i.mid).cat, ingUnit = i => i.rid ? 'g' : unitOf(mat(i.mid));
 const pct = n => n == null ? '—' : `<bdi dir="ltr">${fmt(n, 1)}%</bdi>`;
 const tag = x => x.demo ? ' <span class="tag">تجريبي</span>' : '';
 const mat = id => db.materials.find(m => m.id === id);
@@ -550,53 +631,68 @@ function listRecipes(){
     groups.get(k).push(r);
   }
   const sorted = [...groups].sort((a, b) => a[0].localeCompare(b[0], 'ar'));
-  $('#list').innerHTML = sorted.map(([, rs]) => `<section class="dish"><h2>${esc(rs[0].dish)} <span>(عدد النسخ: ${rs.length})</span></h2><div class="cards">${
-    rs.sort((a, b) => a.rest.localeCompare(b.rest, 'ar')).map(r => { const c = costRecipe(r, db.materials);
-      return `<a class="card" href="#/recipe/${encodeURIComponent(r.id)}"><b>${esc(r.rest)}</b>${verOf(r) ? ` <span class="hint">نسخة ${verOf(r)}</span>` : ''}${tag(r)}<div class="nums"><div><span>تكلفة الحصة</span><strong>${money(c.portion)}</strong></div><div><span>سعر البيع</span><strong>${money(r.price)}</strong></div><div><span>فود كوست</span><strong>${pct(c.foodCost)}</strong></div></div>${c.missing.length ? '<span class="tag">التكلفة ناقصة</span>' : ''}</a>`;
-    }).join('')}</div></section>`).join('') || `<div class="box empty">${q ? 'لا يوجد صنف بهذا الاسم.' : 'لا توجد وصفات بعد. اضغط «وصفة جديدة» للبدء.'}</div>`;
+  const draw = list => list.map(([, rs]) => `<section class="dish"><h2>${esc(rs[0].dish)} <span>(عدد النسخ: ${rs.length})</span></h2><div class="cards">${
+    rs.sort((a, b) => a.rest.localeCompare(b.rest, 'ar')).map(r => { const c = cost(r);
+      return `<a class="card" href="#/recipe/${encodeURIComponent(r.id)}"><b>${esc(r.rest)}</b>${verOf(r) ? ` <span class="hint">نسخة ${verOf(r)}</span>` : ''}${tag(r)}<div class="nums">${r.sub ? `<div><span>تكلفة الجرام</span><strong>${gramCost(c.perGram)}</strong></div><div><span>تكلفة الكيلو</span><strong>${money(c.perGram * 1000)}</strong></div><div><span>الوزن الصافي</span><strong>${plain(r.net)} جرام</strong></div>` : `<div><span>تكلفة الحصة</span><strong>${money(c.portion)}</strong></div><div><span>سعر البيع</span><strong>${money(r.price)}</strong></div><div><span>فود كوست</span><strong>${pct(c.foodCost)}</strong></div>`}</div>${c.missing.length ? '<span class="tag">التكلفة ناقصة</span>' : ''}</a>`;
+    }).join('')}</div></section>`).join('');
+  const only = sub => sorted.map(([k, rs]) => [k, rs.filter(r => !!r.sub === sub)]).filter(g => g[1].length), subs = only(true);
+  $('#list').innerHTML = draw(only(false)) + (subs.length ? `<h1 class="subs">الوصفات الفرعية</h1>${draw(subs)}` : '') || `<div class="box empty">${q ? 'لا يوجد صنف بهذا الاسم.' : 'لا توجد وصفات بعد. اضغط «وصفة جديدة» للبدء.'}</div>`;
 }
-const sumHTML = (c, price, L = LABELS.ar) => `<div><span>${L.total}</span><strong>${money(c.total)}</strong></div><div><span>${L.portion}</span><strong>${money(c.portion)}</strong></div><div><span>${L.price}</span><strong>${money(price)}</strong></div><div><span>${L.fc}</span><strong class="key">${pct(c.foodCost)}</strong></div>`;
+const box = (l, v, k) => `<div><span>${l}</span><strong${k ? ' class="key"' : ''}>${v}</strong></div>`;
+const sumItems = (r, c, L) => r.sub ? [[L.total, money(c.total)], [L.net, r.net > 0 ? `<bdi>${plain(r.net)}</bdi> ${L.u.g}` : '—'], [L.perGram, gramCost(c.perGram)], [`${L.cost} / ${L.per.g}`, money(c.perGram == null ? null : c.perGram * 1000)]]
+  : [[L.total, money(c.total)], [L.portion, money(c.portion)], [L.price, money(r.price)], [L.fc, pct(c.foodCost)]];
+const sumHTML = (r, c, L = LABELS.ar) => sumItems(r, c, L).map(([l, v], n) => box(l, v, n === (r.sub ? 2 : 3))).join('');
+const yieldOf = (r, L) => r.sub ? `${L.net}: ${plain(r.net)} ${L.u.g}` : `${L.portions}: ${plain(r.portions)}`;
 function recipePage(r){
-  const c = costRecipe(r, db.materials), e = encodeURIComponent(r.id), l = viewLang(r), L = labels(l), x = localize(r, l, db.materials), v = verOf(r), langs = recipeLangs(r, db.materials);
+  const c = cost(r), e = encodeURIComponent(r.id), l = viewLang(r), L = labels(l), x = localize(r, l, db.materials, db.recipes), v = verOf(r), langs = recipeLangs(r, db.materials, db.recipes), users = usersOf(db.recipes, r.id);
   document.documentElement.dir = x.dir; document.documentElement.lang = langTag(l);
-  app.innerHTML = `<div class="top"><div><h1>${au(x.dish)}${r.demo ? ` <span class="tag">${L.sample}</span>` : ''}</h1><div>${au(r.rest)}${v ? ` · ${L.version} ${v}` : ''} · ${L.portions}: ${plain(r.portions)}</div></div>
+  app.innerHTML = `<div class="top"><div><h1>${au(x.dish)}${r.demo ? ` <span class="tag">${L.sample}</span>` : ''}${r.sub ? ` <span class="tag kind">${L.subOne}</span>` : ''}</h1><div>${au(r.rest)}${v ? ` · ${L.version} ${v}` : ''} · ${yieldOf(r, L)}</div></div>
     <div class="acts"><a class="btn pri" href="#/edit/${e}">تعديل</a><a class="btn" href="#/copy/${e}">نسخ لمطعم آخر</a><button class="del" id="rDel">حذف</button></div></div>
     <div class="box tools"><label dir="rtl">لغة العرض والـ PDF<select id="lang"><option value="">العربية (الأصل)</option>${langs.map(k => `<option value="${esc(k)}"${k === l ? ' selected' : ''}>${esc(langName(k))}</option>`).join('')}</select></label>
       <button id="pk" dir="rtl">PDF للمطبخ (بدون تكلفة)</button><button id="pa" dir="rtl">PDF للإدارة (بالتكلفة)</button></div>
     <p class="hint" dir="rtl">من شاشة الطباعة اختر «حفظ كملف PDF».${langs.length ? '' : ' لإضافة لغات استورد شيت الترجمات من صفحة استيراد Excel.'}</p>
-    ${r.demo ? '<div class="note" dir="rtl">هذه وصفة تجريبية وأسعارها ليست حقيقية.</div>' : ''}${x.missing ? `<div class="note" dir="rtl">${x.missing} نص ليس له ترجمة بهذه اللغة، ويظهر بلغته الأصلية.</div>` : ''}${c.missing.length ? `<div class="note err">${L.missing}: ${missNames(r, x, c)}</div>` : ''}
-    <div class="box sum">${sumHTML(c, r.price, L)}</div>
-    <div class="two"><div>${Object.keys(CATS).map(k => { const xs = r.ings.map((i, n) => ({i, n})).filter(o => mat(o.i.mid).cat === k);
-      return xs.length ? `<div class="box"><h2>${L[k]}</h2><table><thead><tr><th>${L.item}</th><th class="n">${L.gram}</th><th class="n">${L.cost}</th></tr></thead><tbody>${xs.map(({i, n}) => `<tr><td>${au(x.ings[n])}</td><td class="n">${plain(i.g)}</td><td class="n">${money(lineCost(mat(i.mid), i.g))}</td></tr>`).join('')}</tbody></table></div>` : ''; }).join('')}</div>
+    ${r.demo ? '<div class="note" dir="rtl">هذه وصفة تجريبية وأسعارها ليست حقيقية.</div>' : ''}${x.missing ? `<div class="note" dir="rtl">${x.missing} نص ليس له ترجمة بهذه اللغة، ويظهر بلغته الأصلية.</div>` : ''}${c.missing.length ? `<div class="note err">${L.missing}: ${missNames(c, l)}</div>` : ''}
+    <div class="box sum">${sumHTML(r, c, L)}</div>
+    ${users.length ? `<div class="box" dir="rtl"><b>مستخدمة في:</b> ${users.map(u => `<a href="#/recipe/${encodeURIComponent(u.id)}">${esc(u.dish)} (${esc(u.rest)})</a>`).join('، ')}</div>` : ''}
+    <div class="two"><div>${Object.keys(GROUPS).map(k => { const xs = r.ings.map((i, n) => ({i, n})).filter(o => groupOf(o.i) === k);
+      return xs.length ? `<div class="box"><h2>${L[k]}</h2><table><thead><tr><th>${L.item}</th><th class="n">${L.qty}</th><th class="n">${L.cost}</th></tr></thead><tbody>${xs.map(({i, n}) => `<tr><td>${i.rid ? `<a href="#/recipe/${encodeURIComponent(i.rid)}">${au(x.ings[n])}</a>` : au(x.ings[n])}</td><td class="n"><bdi>${plain(i.g)}</bdi> ${L.u[ingUnit(i)]}</td><td class="n">${money(c.lines[n].cost)}</td></tr>`).join('')}</tbody></table></div>` : ''; }).join('')}</div>
     <div class="box"><h2>${L.steps}</h2>${r.steps.length ? `<ol>${x.steps.map(s => `<li>${au(s)}</li>`).join('')}</ol>` : '<p class="hint">لم تُكتب خطوات.</p>'}</div></div>`;
   $('#lang').onchange = ev => { lang = ev.target.value; try{ localStorage.setItem(KEY + '-lang', lang); }catch(_){} render(); };
   $('#pk').onclick = () => printRecipe(r, false);
   $('#pa').onclick = () => printRecipe(r, true);
-  $('#rDel').onclick = () => { if(confirm(`تحذف وصفة «${r.dish}» الخاصة بـ «${r.rest}»؟`)){ db.recipes = db.recipes.filter(x => x.id !== r.id); done('تم الحذف'); go('#/'); } };
+  $('#rDel').onclick = () => { if(users.length) return alert('لا يمكن حذفها لأنها مستخدمة في: ' + users.map(u => `${u.dish} (${u.rest})`).join('، ')); if(confirm(`تحذف وصفة «${r.dish}» الخاصة بـ «${r.rest}»؟`)){ db.recipes = db.recipes.filter(x => x.id !== r.id); done('تم الحذف'); go('#/'); } };
 }
 
 /* ===== إضافة وتعديل وصفة ===== */
 function editPage(r, copy){
-  draft = r ? {src:r, id: copy ? uid() : r.id, dish:r.dish, rest: copy ? '' : r.rest, portions:String(r.portions), price: r.price == null ? '' : String(r.price), steps:r.steps.join('\n'), ings:r.ings.map(i => ({cat:mat(i.mid).cat, mid:i.mid, g:String(i.g)}))}
-            : {id:uid(), dish:'', rest:'', portions:'', price:'', steps:'', ings:[]};
+  draft = r ? {src:r, id: copy ? uid() : r.id, dish:r.dish, rest: copy ? '' : r.rest, portions:String(r.portions), price: r.price == null ? '' : String(r.price), steps:r.steps.join('\n'), sub:!!r.sub, net: r.net ? String(r.net) : '', ings:r.ings.map(i => ({cat:groupOf(i), mid:i.rid || i.mid, g:String(i.g)}))}
+            : {id:uid(), dish:'', rest:'', portions:'', price:'', steps:'', sub:false, net:'', ings:[]};
+  if(draft.sub) draft.portions = '';
   const opts = f => [...new Set(db.recipes.map(x => x[f]))].map(v => `<option value="${esc(v)}">`).join('');
   app.innerHTML = `<form id="rf" novalidate><div class="top"><h1>${copy ? 'نسخة لمطعم آخر' : r ? 'تعديل وصفة' : 'وصفة جديدة'}</h1><div class="acts"><button class="pri">حفظ الوصفة</button><a class="btn" href="${r ? '#/recipe/' + encodeURIComponent(r.id) : '#/'}">إلغاء</a></div></div>
     <div id="rErr" class="note err" role="alert" hidden></div>
     <div class="box fields"><label>اسم الصنف<input data-f="dish" list="dl1" autocomplete="off"></label><label>المطعم<input data-f="rest" list="dl2" autocomplete="off"></label>
-    <label>عدد الحصص<input data-f="portions" inputmode="decimal" autocomplete="off"></label><label>سعر بيع الحصة <small>(قبل الضريبة)</small><input data-f="price" inputmode="decimal" autocomplete="off"></label></div>
+    <label>نوع الوصفة<select id="kind"><option value="">صنف للبيع</option><option value="1"${draft.sub ? ' selected' : ''}>وصفة فرعية (صوص، عجينة، تتبيلة)</option></select></label>
+    <label data-k="sub">الوزن الصافي بعد الطبخ بالجرام<input data-f="net" inputmode="decimal" autocomplete="off"></label>
+    <label data-k="dish">عدد الحصص<input data-f="portions" inputmode="decimal" autocomplete="off"></label><label data-k="dish">سعر بيع الحصة <small>(قبل الضريبة)</small><input data-f="price" inputmode="decimal" autocomplete="off"></label></div>
     <datalist id="dl1">${opts('dish')}</datalist><datalist id="dl2">${opts('rest')}</datalist>
     <div class="box sum" id="live"></div>
-    <p class="hint">اكتب الوزن الصافي بعد التنظيف بالجرام، والتطبيق يضيف الهدر على التكلفة.</p><div id="ings"></div>
+    <p class="hint">اكتب الكمية الصافية بعد التنظيف، والتطبيق يضيف الهدر على التكلفة. الوحدة تأتي من صفحة أسعار الخامات.</p><div id="ings"></div>
     <div class="box"><label>خطوات التحضير <small>(كل خطوة في سطر)</small><textarea data-f="steps"></textarea></label></div></form>`;
   app.querySelectorAll('[data-f]').forEach(e => { e.value = draft[e.dataset.f]; e.oninput = () => { draft[e.dataset.f] = e.value; dirty = true; live(); }; });
+  const kind = () => app.querySelectorAll('[data-k]').forEach(e => e.hidden = (e.dataset.k === 'sub') !== draft.sub);
+  $('#kind').onchange = e => { draft.sub = !!e.target.value; dirty = true; kind(); live(); }; kind();
   $('#rf').onsubmit = e => { e.preventDefault(); saveRecipe(); };
   $('#rf').onkeydown = e => { if(e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); };
   drawIngs(); live();
 }
 function drawIngs(){
-  $('#ings').innerHTML = Object.keys(CATS).map(k => `<div class="box"><h2>${CATS[k]}</h2>${draft.ings.map((i, n) => i.cat !== k ? '' :
-    `<div class="row"><select data-m="${n}" aria-label="الخامة"><option value="">اختر الخامة</option>${db.materials.filter(m => m.cat === k).sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(m => `<option value="${esc(m.id)}"${m.id === i.mid ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}<option value="__new">+ خامة جديدة</option></select><input data-g="${n}" value="${esc(i.g)}" inputmode="decimal" placeholder="جرام" aria-label="الوزن بالجرام" autocomplete="off"><span class="c" data-c="${n}"></span><button type="button" data-x="${n}" aria-label="حذف الخامة من الوصفة">✕</button></div>`).join('')}
-    <button type="button" data-add="${k}">+ إضافة ${CATS[k]}</button></div>`).join('');
+  // الفرعية التي تعتمد على هذه الوصفة لا تظهر، حتى لا يحدث دوران
+  const usable = db.recipes.filter(x => x.sub && !reaches(db.recipes, x.id, draft.id));
+  const optsOf = k => k === 'sub' ? usable.map(x => [x.id, `${x.dish} (${x.rest})${verOf(x) ? ` نسخة ${verOf(x)}` : ''}`]) : db.materials.filter(m => m.cat === k).map(m => [m.id, m.name]);
+  $('#ings').innerHTML = Object.keys(GROUPS).map(k => `<div class="box"><h2>${GROUPS[k]}</h2>${k === 'sub' && !usable.length ? '<p class="hint">لا توجد وصفات فرعية متاحة. أنشئ وصفة واختر نوعها «وصفة فرعية» ثم استخدمها هنا.</p>' : ''}${draft.ings.map((i, n) => i.cat !== k ? '' :
+    `<div class="row"><select data-m="${n}" aria-label="الخامة"><option value="">اختر الخامة</option>${optsOf(k).sort((a, b) => a[1].localeCompare(b[1], 'ar')).map(([id, name]) => `<option value="${esc(id)}"${id === i.mid ? ' selected' : ''}>${esc(name)}</option>`).join('')}${k === 'sub' ? '' : '<option value="__new">+ خامة جديدة</option>'}</select><input data-g="${n}" value="${esc(i.g)}" inputmode="decimal" placeholder="الكمية" aria-label="الكمية" autocomplete="off"><span class="u" data-u="${n}"></span><span class="c" data-c="${n}"></span><button type="button" data-x="${n}" aria-label="حذف الخامة من الوصفة">✕</button></div>`).join('')}
+    ${k === 'sub' && !usable.length ? '' : `<button type="button" data-add="${k}">+ إضافة ${k === 'sub' ? 'وصفة فرعية' : CATS[k]}</button>`}</div>`).join('');
   const on = (a, ev, fn) => $('#ings').querySelectorAll(`[data-${a}]`).forEach(e => e[ev] = () => fn(e, e.dataset[a]));
   on('m', 'onchange', (e, n) => {
     const row = draft.ings[n];
@@ -607,49 +703,59 @@ function drawIngs(){
   on('x', 'onclick', (e, n) => { draft.ings.splice(n, 1); dirty = true; drawIngs(); live(); });
   on('add', 'onclick', (e, k) => { draft.ings.push({cat:k, mid:'', g:''}); dirty = true; drawIngs(); live(); $(`[data-m="${draft.ings.length - 1}"]`).focus(); });
 }
+const toIng = i => i.cat === 'sub' ? {rid:i.mid, g:parseNum(i.g)} : {mid:i.mid, g:parseNum(i.g)};
 function live(){
-  const ings = draft.ings.filter(i => i.mid && parseNum(i.g) != null).map(i => ({mid:i.mid, g:parseNum(i.g)}));
-  const price = parseNum(draft.price), c = costRecipe({ings, portions:parseNum(draft.portions), price}, db.materials);
-  $('#live').innerHTML = sumHTML(c, price) + (c.missing.length ? '<span class="tag">التكلفة ناقصة: خامة بدون سعر</span>' : '');
-  draft.ings.forEach((i, n) => { const g = parseNum(i.g); $(`[data-c="${n}"]`).textContent = i.mid && g != null && mat(i.mid) && mat(i.mid).price != null ? fmt(lineCost(mat(i.mid), g)) : '—'; });
+  const rows = draft.ings.filter(i => i.mid && parseNum(i.g) != null), r = {id:draft.id, ings:rows.map(toIng), sub:draft.sub, net:parseNum(draft.net), portions:parseNum(draft.portions), price:parseNum(draft.price)}, c = cost(r);
+  $('#live').innerHTML = sumHTML(r, c) + (c.missing.length ? '<span class="tag">التكلفة ناقصة: خامة بدون سعر</span>' : '');
+  draft.ings.forEach((i, n) => {
+    const at = rows.indexOf(i), v = at < 0 ? null : c.lines[at].cost;
+    $(`[data-c="${n}"]`).textContent = v == null ? '—' : fmt(v);
+    $(`[data-u="${n}"]`).textContent = i.mid ? UNITS[i.cat === 'sub' ? 'g' : unitOf(mat(i.mid))][0] : '';
+  });
 }
 function saveRecipe(){
-  const d = draft, errs = [], portions = parseNum(d.portions), price = d.price.trim() ? parseNum(d.price) : null;
+  const d = draft, errs = [], net = parseNum(d.net), portions = d.sub ? 1 : parseNum(d.portions), price = !d.sub && d.price.trim() ? parseNum(d.price) : null;
   const rows = d.ings.filter(i => i.mid || i.g.trim());
   if(!d.dish.trim()) errs.push('اكتب اسم الصنف.');
   if(!d.rest.trim()) errs.push('اكتب اسم المطعم.');
   if(!(portions > 0)) errs.push('اكتب عدد الحصص رقماً أكبر من صفر.');
-  if(d.price.trim() && !(price > 0)) errs.push('سعر البيع غير صحيح.');
+  if(d.sub && !(net > 0)) errs.push('اكتب الوزن الصافي بعد الطبخ بالجرام، أكبر من صفر.');
+  if(!d.sub && usersOf(db.recipes, d.id).length) errs.push('هذه الوصفة الفرعية مستخدمة في وصفات أخرى، فلا يمكن تحويلها إلى صنف للبيع.');
+  if(!d.sub && d.price.trim() && !(price > 0)) errs.push('سعر البيع غير صحيح.');
   if(!rows.length) errs.push('أضف مكوناً واحداً على الأقل.');
-  if(rows.some(i => !mat(i.mid) || !(parseNum(i.g) > 0))) errs.push('كل مكون يحتاج خامة ووزناً بالجرام أكبر من صفر.');
+  if(rows.some(i => !(i.cat === 'sub' ? rec(i.mid) : mat(i.mid)) || !(parseNum(i.g) > 0))) errs.push('كل مكون يحتاج خامة أو وصفة فرعية، وكمية أكبر من صفر.');
+  if(rows.some(i => i.cat === 'sub' && reaches(db.recipes, i.mid, d.id))) errs.push('لا يمكن أن تدخل الوصفة في مكونات نفسها.');
   $('#rErr').hidden = !errs.length; $('#rErr').innerHTML = errs.join('<br>');
   if(errs.length){ scrollTo(0, 0); return; }
-  const rec = {id:d.id, dish:d.dish.trim(), rest:d.rest.trim(), portions, price, ings:rows.map(i => ({mid:i.mid, g:parseNum(i.g)})), steps:d.steps.split('\n').map(s => s.trim()).filter(Boolean), demo:false};
-  if(db.recipes.some(x => x.id !== rec.id && norm(x.dish) === norm(rec.dish) && norm(x.rest) === norm(rec.rest)) && !confirm(`«${rec.dish}» موجودة بالفعل في «${rec.rest}». تحفظها كوصفة ثانية؟`)) return;
-  const tr = remapTr(d.src, rec.dish, rec.steps), lost = countTr(d.src && d.src.tr) - countTr(tr);
-  if(Object.keys(tr).length) rec.tr = tr;
-  const n = db.recipes.findIndex(x => x.id === rec.id);
-  if(n < 0) db.recipes.push(rec); else db.recipes[n] = rec;
-  dirty = false; draft = null; done(lost > 0 ? `تم حفظ الوصفة. ${lost} ترجمة سقطت لأن نصها الأصلي تغيّر` : 'تم حفظ الوصفة'); go('#/recipe/' + encodeURIComponent(rec.id));
+  const out = {id:d.id, dish:d.dish.trim(), rest:d.rest.trim(), portions, price, ings:rows.map(toIng), ...(d.sub ? {sub:true, net} : {}), steps:d.steps.split('\n').map(s => s.trim()).filter(Boolean), demo:false};
+  if(db.recipes.some(x => x.id !== out.id && norm(x.dish) === norm(out.dish) && norm(x.rest) === norm(out.rest)) && !confirm(`«${out.dish}» موجودة بالفعل في «${out.rest}». تحفظها كوصفة ثانية؟`)) return;
+  const tr = remapTr(d.src, out.dish, out.steps), lost = countTr(d.src && d.src.tr) - countTr(tr);
+  if(Object.keys(tr).length) out.tr = tr;
+  const n = db.recipes.findIndex(x => x.id === out.id);
+  if(n < 0) db.recipes.push(out); else db.recipes[n] = out;
+  dirty = false; draft = null; done(lost > 0 ? `تم حفظ الوصفة. ${lost} ترجمة سقطت لأن نصها الأصلي تغيّر` : 'تم حفظ الوصفة'); go('#/recipe/' + encodeURIComponent(out.id));
 }
 
 /* ===== أسعار الخامات ===== */
 function pricesPage(){
   app.innerHTML = `<div class="top"><h1>أسعار الخامات</h1><div class="acts"><button class="pri" id="mAdd">+ خامة جديدة</button></div></div>
-    <p class="hint">السعر الفعلي = سعر الشراء ÷ (1 − نسبة الهدر). مثال: كيلو بـ 18 وهدره 25% سعره الفعلي 24.</p>
+    <p class="hint">السعر الفعلي = سعر الشراء ÷ (1 − نسبة الهدر). مثال: كيلو بـ 18 وهدره 25% سعره الفعلي 24. الزيوت سعرها باللتر وتُكتب في الوصفة بالملي، والتغليف بالحبة.</p>
     ${Object.keys(CATS).map(k => { const ms = db.materials.filter(m => m.cat === k).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-      return `<div class="box"><h2>${CATS[k]}</h2>${ms.length ? `<div class="scroll"><table><thead><tr><th>الخامة</th><th class="n">سعر الكيلو</th><th class="n">الهدر</th><th class="n">السعر الفعلي</th><th></th></tr></thead><tbody>${ms.map(m => `<tr><td>${esc(m.name)}${tag(m)}</td><td class="n">${m.price == null ? '<span class="tag">بدون سعر</span>' : money(m.price)}</td><td class="n"><bdi dir="ltr">${plain(m.waste)}%</bdi></td><td class="n">${money(netPrice(m))}</td><td class="n"><button data-id="${esc(m.id)}">تعديل</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">لا توجد خامات في هذا القسم.</p>'}</div>`; }).join('')}
+      return `<div class="box"><h2>${CATS[k]}</h2>${ms.length ? `<div class="scroll"><table><thead><tr><th>الخامة</th><th class="n">سعر الشراء</th><th class="n">الهدر</th><th class="n">السعر الفعلي</th><th></th></tr></thead><tbody>${ms.map(m => `<tr><td>${esc(m.name)}${tag(m)}</td><td class="n">${m.price == null ? '<span class="tag">بدون سعر</span>' : `${money(m.price)} / ${UNITS[unitOf(m)][1]}`}</td><td class="n"><bdi dir="ltr">${plain(m.waste)}%</bdi></td><td class="n">${money(netPrice(m))}</td><td class="n"><button data-id="${esc(m.id)}">تعديل</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">لا توجد خامات في هذا القسم.</p>'}</div>`; }).join('')}
     <div class="box"><label>العملة<input id="cur" maxlength="10" value="${esc(db.currency)}"></label></div>`;
   $('#mAdd').onclick = () => materialDialog(null, 'protein', render);
   app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => materialDialog(mat(b.dataset.id), null, render));
   $('#cur').onchange = e => { db.currency = e.target.value.trim() || 'ر.س'; done('تم الحفظ'); render(); };
 }
 $('#matForm').elements.cat.innerHTML = Object.keys(CATS).map(k => `<option value="${k}">${CATS[k]}</option>`).join('');
+$('#matForm').elements.unit.innerHTML = Object.entries(UNITS).map(([k, u]) => `<option value="${k}">${u[1]} (الكمية في الوصفة بالـ${u[0]})</option>`).join('');
+$('#matForm').elements.unit.onchange = e => { $('#matPrice').textContent = `سعر شراء ال${UNITS[e.target.value][1]}`; };
 function materialDialog(m, cat, after){
   const f = $('#matForm'), el = f.elements, dlg = $('#matDlg');
   const fail = t => { $('#matErr').textContent = t; $('#matErr').hidden = false; };
   $('#matErr').hidden = true; $('#matTitle').textContent = m ? 'تعديل خامة' : 'خامة جديدة'; $('#matDel').hidden = !m;
   el.name.value = m ? m.name : ''; el.cat.value = m ? m.cat : cat;
+  el.unit.value = unitOf(m); el.unit.onchange({target:el.unit});
   el.price.value = m && m.price != null ? m.price : ''; el.waste.value = m ? m.waste : '0';
   f.onsubmit = e => {
     e.preventDefault();
@@ -658,7 +764,9 @@ function materialDialog(m, cat, after){
     if(db.materials.some(x => (!m || x.id !== m.id) && norm(x.name) === norm(name))) return fail('هذه الخامة موجودة بالفعل في القائمة.');
     if(el.price.value.trim() && price == null) return fail('السعر غير صحيح.');
     if(waste == null || waste >= 100) return fail('نسبة الهدر لازم تكون من 0 إلى أقل من 100.');
-    const rec = {id: m ? m.id : uid(), name, cat:el.cat.value, price, waste, demo:false, ...(m && m.tr && norm(m.name) === norm(name) ? {tr:m.tr} : {})};
+    const unit = el.unit.value, inUse = m && unit !== unitOf(m) ? db.recipes.filter(r => r.ings.some(i => i.mid === m.id)) : [];
+    if(inUse.length && !confirm(`«${name}» مستخدمة في ${inUse.length} وصفة. الأرقام المكتوبة ستبقى كما هي وتُقرأ «${UNITS[unit][0]}» بدل «${UNITS[unitOf(m)][0]}»، فلازم تراجعها:\n${inUse.map(r => `${r.dish} (${r.rest})`).join('، ')}\nتكمل؟`)) return;
+    const rec = {id: m ? m.id : uid(), name, cat:el.cat.value, price, waste, demo:false, ...(unit !== 'g' ? {unit} : {}), ...(m && m.tr && norm(m.name) === norm(name) ? {tr:m.tr} : {})};
     const n = db.materials.findIndex(x => x.id === rec.id);
     if(n < 0) db.materials.push(rec); else db.materials[n] = rec;
     done('تم حفظ الخامة'); dlg.close(); after(rec);
@@ -729,18 +837,18 @@ function writeXlsx(sheets){
   return fflate.zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, new TextEncoder().encode(v)])));
 }
 function templateSheets(){
-  const head = d => Object.values(d.cols).map(n => n[0]), D = 'شوربة عدس (تجريبي)', R = 'مطعم تجريبي', cats = Object.values(CATS), T = (l, k, m, n, t) => [l, k, k === 'خامة' ? '' : D, k === 'خامة' ? '' : R, m, n, t];
+  const head = d => Object.values(d.cols).map(n => n[0]), D = 'شوربة عدس (تجريبي)', R = 'مطعم تجريبي', B = 'مرق خضار (تجريبي)', cats = [...Object.values(CATS), 'وصفة فرعية'], units = i => Object.values(UNITS).map(u => u[i]), T = (l, k, m, n, t) => [l, k, k === 'خامة' ? '' : D, k === 'خامة' ? '' : R, m, n, t];
   return [
-    {name:XL.recipes.name, widths:[30,24,14,32], rows:[head(XL.recipes), [D, R, 4, 12]]},
-    {name:XL.ings.name, widths:[30,24,14,26,18], lists:{2:cats}, rows:[head(XL.ings), [D,R,'بقالة','عدس أصفر (تجريبي)',400], [D,R,'خضار','بصل (تجريبي)',90], [D,R,'بهارات','كمون (تجريبي)',5]]},
-    {name:XL.steps.name, widths:[30,24,14,60], rows:[head(XL.steps), [D,R,1,'اغسل العدس جيداً.'], [D,R,2,'اسلق العدس مع البصل 25 دقيقة.'], [D,R,3,'اخلط الشوربة وأضف الكمون.']]},
-    {name:XL.mats.name, widths:[26,14,16,18], lists:{1:cats}, rows:[head(XL.mats), ['عدس أصفر (تجريبي)','بقالة',8,0], ['بصل (تجريبي)','خضار',4,10], ['كمون (تجريبي)','بهارات',40,0]]},
+    {name:XL.recipes.name, widths:[30,24,16,14,32,42], lists:{2:['صنف','وصفة فرعية']}, rows:[head(XL.recipes), [D, R, 'صنف', 4, 12, ''], [B, R, 'وصفة فرعية', '', '', 800]]},
+    {name:XL.ings.name, widths:[30,24,16,26,14,12], lists:{2:cats, 5:units(0)}, rows:[head(XL.ings), [D,R,'بقالة','عدس أصفر (تجريبي)',400,'جرام'], [D,R,'بهارات','كمون (تجريبي)',5,'جرام'], [D,R,'بقالة','زيت زيتون (تجريبي)',50,'ملي'], [D,R,'تغليف','علبة شوربة (تجريبي)',4,'حبة'], [D,R,'وصفة فرعية',B,400,'جرام'], [B,R,'خضار','بصل (تجريبي)',360,'جرام']]},
+    {name:XL.steps.name, widths:[30,24,14,60], rows:[head(XL.steps), [D,R,1,'اغسل العدس جيداً.'], [D,R,2,'اسلق العدس في المرق 25 دقيقة.'], [D,R,3,'اخلط الشوربة وأضف الكمون والزيت.'], [B,R,1,'اسلق البصل في الماء 30 دقيقة ثم صفِّ المرق.']]},
+    {name:XL.mats.name, widths:[28,14,12,14,18], lists:{1:Object.values(CATS), 3:units(1)}, rows:[head(XL.mats), ['عدس أصفر (تجريبي)','بقالة',8,'كيلو',0], ['بصل (تجريبي)','خضار',4,'كيلو',10], ['كمون (تجريبي)','بهارات',40,'كيلو',0], ['زيت زيتون (تجريبي)','بقالة',30,'لتر',0], ['علبة شوربة (تجريبي)','تغليف',0.5,'حبة',0]]},
     {name:XL.trs.name, widths:[16,12,30,24,26,14,60], lists:{1:['الاسم','خامة','خطوة']}, rows:[head(XL.trs),
-      T('English','الاسم','','','Lentil Soup (sample)'), T('English','خامة','عدس أصفر (تجريبي)','','Yellow lentils'), T('English','خامة','بصل (تجريبي)','','Onion'), T('English','خامة','كمون (تجريبي)','','Cumin'),
-      T('English','خطوة','',1,'Wash the lentils well.'), T('English','خطوة','',2,'Boil the lentils with the onion for 25 minutes.'), T('English','خطوة','',3,'Blend the soup and add the cumin.'),
-      T('বাংলা','الاسم','','','ডালের স্যুপ (নমুনা)'), T('বাংলা','خامة','عدس أصفر (تجريبي)','','হলুদ ডাল'), T('বাংলা','خامة','بصل (تجريبي)','','পেঁয়াজ'), T('বাংলা','خامة','كمون (تجريبي)','','জিরা'),
-      T('বাংলা','خطوة','',1,'ডাল ভালো করে ধুয়ে নিন।'), T('বাংলা','خطوة','',2,'পেঁয়াজ দিয়ে ডাল ২৫ মিনিট সিদ্ধ করুন।'), T('বাংলা','خطوة','',3,'স্যুপ ব্লেন্ড করে জিরা দিন।')]},
-    {name:'تعليمات', widths:[110], rows:[['طريقة الاستخدام'], ['امسح صفوف المثال المكتوب عليها «تجريبي» واكتب بياناتك مكانها. لا تغيّر أسماء الشيتات ولا عناوين الأعمدة.'], ['اكتب اسم الصنف والمطعم بنفس الشكل في كل الشيتات، وفي كل صف.'], ['الوزن بالجرام هو الوزن الصافي بعد التنظيف، والسعر للكيلو.'], ['نسبة الهدر رقم من 0 إلى أقل من 100، مثال: 25 تعني 25%.'], ['شيت الترجمات: صف لكل اسم أو خامة أو خطوة. اكتب اللغة بأي اسم مثل: English أو বাংলা أو الأردية.'], ['ترجمة الخامة تُكتب مرة واحدة وتظهر في كل الوصفات. لترجمة الاسم أو الخطوة لكل المطاعم اترك خانة المطعم فارغة.']]}
+      T('English','الاسم','','','Lentil Soup (sample)'), T('English','خامة','عدس أصفر (تجريبي)','','Yellow lentils'), T('English','خامة','بصل (تجريبي)','','Onion'), T('English','خامة','كمون (تجريبي)','','Cumin'), T('English','خامة','زيت زيتون (تجريبي)','','Olive oil'), T('English','خامة','علبة شوربة (تجريبي)','','Soup container'), ['English','الاسم',B,R,'','','Vegetable stock (sample)'], ['English','خطوة',B,R,'',1,'Boil the onion in water for 30 minutes, then strain.'],
+      T('English','خطوة','',1,'Wash the lentils well.'), T('English','خطوة','',2,'Boil the lentils in the stock for 25 minutes.'), T('English','خطوة','',3,'Blend the soup, then add the cumin and oil.'),
+      T('বাংলা','الاسم','','','ডালের স্যুপ (নমুনা)'), T('বাংলা','خامة','عدس أصفر (تجريبي)','','হলুদ ডাল'), T('বাংলা','خامة','بصل (تجريبي)','','পেঁয়াজ'), T('বাংলা','خامة','كمون (تجريبي)','','জিরা'), T('বাংলা','خامة','زيت زيتون (تجريبي)','','জলপাই তেল'), T('বাংলা','خامة','علبة شوربة (تجريبي)','','স্যুপের বাটি'), ['বাংলা','الاسم',B,R,'','','সবজির স্টক (নমুনা)'], ['বাংলা','خطوة',B,R,'',1,'পেঁয়াজ পানিতে ৩০ মিনিট সিদ্ধ করে ছেঁকে নিন।'],
+      T('বাংলা','خطوة','',1,'ডাল ভালো করে ধুয়ে নিন।'), T('বাংলা','خطوة','',2,'স্টকে ডাল ২৫ মিনিট সিদ্ধ করুন।'), T('বাংলা','خطوة','',3,'স্যুপ ব্লেন্ড করে জিরা ও তেল দিন।')]},
+    {name:'تعليمات', widths:[110], rows:[['طريقة الاستخدام'], ['امسح صفوف المثال المكتوب عليها «تجريبي» واكتب بياناتك مكانها. لا تغيّر أسماء الشيتات ولا عناوين الأعمدة.'], ['اكتب اسم الصنف والمطعم بنفس الشكل في كل الشيتات، وفي كل صف.'], ['الكمية هي الصافية بعد التنظيف. الوحدة: جرام لو السعر بالكيلو، وملي لو السعر باللتر، وحبة لو السعر بالحبة.'], ['الوصفة الفرعية (صوص، عجينة، تتبيلة): اكتبها في شيت الوصفات ونوعها «وصفة فرعية» ومعها الوزن الصافي بعد الطبخ بالجرام، ومكوناتها في شيت المكونات.'], ['لاستخدامها داخل وصفة: اكتب في شيت المكونات القسم «وصفة فرعية» واسمها في خانة الخامة، والكمية بالجرام. لا تكتب لها سعراً.'], ['نسبة الهدر رقم من 0 إلى أقل من 100، مثال: 25 تعني 25%.'], ['شيت الترجمات: صف لكل اسم أو خامة أو خطوة. اكتب اللغة بأي اسم مثل: English أو বাংলা أو الأردية.'], ['ترجمة الخامة تُكتب مرة واحدة وتظهر في كل الوصفات. لترجمة الاسم أو الخطوة لكل المطاعم اترك خانة المطعم فارغة.']]}
   ];
 }
 
@@ -768,7 +876,8 @@ function drawPreview(){
   const plan = analyzeImport(imp.sheets, db), ch = imp.choices; let tmp = 0;
   const sim = applyImport(plan, ch, db, () => 'tmp' + tmp++, true), good = plan.recipes.filter(r => r.ok), cap = (a, f) => a.slice(0, 200).map(f).join('') + (a.length > 200 ? `<li>و${a.length - 200} غيرها</li>` : '');
   const left = plan.asks.filter(a => !ch[a.id]).length, noPrice = new Map();
-  sim.results.forEach(r => r && r.ings.forEach(i => { const m = sim.db.materials.find(x => x.id === i.mid); if(m.price == null) noPrice.set(m.name, (noPrice.get(m.name) || new Set()).add(`${r.dish} (${r.rest})`)); }));
+  const simCost = r => costRecipe(r, sim.db.materials, sim.db.recipes);
+  sim.results.forEach(r => r && simCost(r).missMats.forEach(m => { noPrice.set(m.name, (noPrice.get(m.name) || new Set()).add(`${r.dish} (${r.rest})`)); }));
   const groups = [['recipe','وصفات موجودة بالفعل','تحديث ولا نسخة جديدة؟'], ['mat','خامات موجودة ببيانات مختلفة','التحديث يغيّر تكلفة كل الوصفات التي تستخدمها.'], ['tr','ترجمات موجودة ومختلفة','']];
   const something = good.length || plan.mats.size || plan.dbTr.size;
   $('#prev').innerHTML = `<h1>المعاينة</h1><p dir="auto">${esc(imp.name)}</p>
@@ -778,10 +887,11 @@ function drawPreview(){
     ${plan.warnings.length ? `<div class="box"><h2>ملاحظات (${plan.warnings.length})</h2><ul>${cap(plan.warnings, w => `<li>${esc(w)}</li>`)}</ul></div>` : ''}
     ${groups.map(([t, h, hint]) => { const as = plan.asks.filter(a => a.type === t); return as.length ? `<div class="box" data-asks="${t}"><h2>${h} (${as.length})</h2><p class="hint">${hint}</p>${as.length > 1 ? `<div class="acts bulk"><button data-all="${t}" data-v="${t === 'recipe' ? 'u' : 'update'}">تحديث الكل</button><button data-all="${t}" data-v="${t === 'recipe' ? 'copy' : 'keep'}">${t === 'recipe' ? 'نسخة جديدة للكل' : 'ترك الكل'}</button></div>` : ''}${
       as.map(a => `<div class="ask"><div><b>${esc(a.title)}</b>${a.lines.map(l => `<div class="hint">${esc(l)}</div>`).join('')}</div><select data-ask="${esc(a.id)}" aria-label="${esc(a.title)}"><option value="">اختر…</option>${a.options.map(([v, l]) => `<option value="${esc(v)}"${ch[a.id] === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`).join('')}</div>` : ''; }).join('')}
-    ${plan.recipes.length ? `<div class="box"><h2>الوصفات في الملف</h2><div class="scroll"><table><thead><tr><th>الصنف</th><th>المطعم</th><th class="n">مكونات</th><th class="n">خطوات</th><th>لغات</th><th class="n">تكلفة الحصة</th><th class="n">فود كوست</th><th>الحالة</th></tr></thead><tbody>${plan.recipes.map((r, i) => {
-      const x = sim.results[i], c = x && costRecipe(x, sim.db.materials), v = ch['r:' + r.key];
-      return `<tr><td>${esc(r.dish)}</td><td>${esc(r.rest)}</td><td class="n">${r.ings.length}</td><td class="n">${r.steps.length}</td><td>${x ? recipeLangs(x, sim.db.materials).map(l => esc(langName(l))).join('، ') || '—' : '—'}</td><td class="n">${c ? money(c.portion) + (c.missing.length ? ' <span class="tag">ناقصة</span>' : '') : '—'}</td><td class="n">${c ? pct(c.foodCost) : '—'}</td><td>${!r.ok ? '<span class="del">بها أخطاء، لن تُستورد</span>' : !r.matches.length ? 'جديدة' : !v ? 'في انتظار اختيارك' : v === 'copy' ? 'نسخة جديدة' : v === 'skip' ? 'تخطّي' : 'تحديث'}</td></tr>`; }).join('')}</tbody></table></div></div>` : ''}
-    ${something ? `<div class="acts"><button class="pri" id="impGo"${left ? ' disabled' : ''}>${left ? `باقي ${left} اختيار` : 'استيراد السليم وحفظه'}</button><button id="impNo">إلغاء</button></div>` : '<div class="note err">لا يوجد شيء سليم للاستيراد في هذا الملف.</div>'}`;
+    ${plan.recipes.length ? `<div class="box"><h2>الوصفات في الملف</h2><div class="scroll"><table><thead><tr><th>الصنف</th><th>المطعم</th><th class="n">مكونات</th><th class="n">خطوات</th><th>لغات</th><th class="n">تكلفة الحصة أو الجرام</th><th class="n">فود كوست</th><th>الحالة</th></tr></thead><tbody>${plan.recipes.map((r, i) => {
+      const x = sim.results[i], c = x && simCost(x), v = ch['r:' + r.key];
+      return `<tr><td>${esc(r.dish)}${r.sub ? ' <span class="tag kind">فرعية</span>' : ''}</td><td>${esc(r.rest)}</td><td class="n">${r.ings.length}</td><td class="n">${r.steps.length}</td><td>${x ? recipeLangs(x, sim.db.materials, sim.db.recipes).map(l => esc(langName(l))).join('، ') || '—' : '—'}</td><td class="n">${c ? (r.sub ? gramCost(c.perGram) + ' / جرام' : money(c.portion)) + (c.missing.length ? ' <span class="tag">ناقصة</span>' : '') : '—'}</td><td class="n">${c ? pct(c.foodCost) : '—'}</td><td>${!r.ok ? '<span class="del">بها أخطاء، لن تُستورد</span>' : !r.matches.length ? 'جديدة' : !v ? 'في انتظار اختيارك' : v === 'copy' ? 'نسخة جديدة' : v === 'skip' ? 'تخطّي' : 'تحديث'}</td></tr>`; }).join('')}</tbody></table></div></div>` : ''}
+    ${sim.problem && !left ? `<div class="note err" id="pLoop">${esc(sim.problem)}</div>` : ''}
+    ${something ? `<div class="acts"><button class="pri" id="impGo"${left || sim.problem ? ' disabled' : ''}>${left ? `باقي ${left} اختيار` : 'استيراد السليم وحفظه'}</button><button id="impNo">إلغاء</button></div>` : '<div class="note err">لا يوجد شيء سليم للاستيراد في هذا الملف.</div>'}`;
   const redraw = () => { const y = scrollY; drawPreview(); scrollTo(0, y); };
   $('#prev').querySelectorAll('[data-ask]').forEach(s => s.onchange = () => { ch[s.dataset.ask] = s.value; redraw(); });
   $('#prev').querySelectorAll('[data-all]').forEach(b => b.onclick = () => { plan.asks.filter(a => a.type === b.dataset.all).forEach(a => {
@@ -800,31 +910,31 @@ function drawPreview(){
 
 /* ===== الطباعة و PDF ===== */
 const LABELS = {
-  ar:{portions:'عدد الحصص', protein:'بروتين', veg:'خضار', grocery:'بقالة', spice:'بهارات', item:'الخامة', gram:'جرام', cost:'التكلفة', steps:'خطوات التحضير', total:'تكلفة الوصفة', portion:'تكلفة الحصة', price:'سعر بيع الحصة', fc:'نسبة الفود كوست', kg:'سعر الكيلو', waste:'الهدر', kitchen:'نسخة المطبخ', admin:'نسخة الإدارة', missing:'التكلفة ناقصة: لا يوجد سعر لـ', version:'نسخة', sample:'تجريبي'},
-  en:{portions:'Portions', protein:'Protein', veg:'Vegetables', grocery:'Grocery', spice:'Spices', item:'Ingredient', gram:'Grams', cost:'Cost', steps:'Preparation steps', total:'Recipe cost', portion:'Cost per portion', price:'Selling price per portion', fc:'Food cost', kg:'Price per kg', waste:'Waste', kitchen:'Kitchen copy', admin:'Management copy', missing:'Cost is incomplete, no price for', version:'Version', sample:'Sample'},
-  bn:{portions:'পরিবেশন সংখ্যা', protein:'প্রোটিন', veg:'সবজি', grocery:'মুদি পণ্য', spice:'মসলা', item:'উপকরণ', gram:'গ্রাম', cost:'খরচ', steps:'প্রস্তুত প্রণালী', total:'রেসিপির মোট খরচ', portion:'প্রতি পরিবেশনের খরচ', price:'প্রতি পরিবেশনের বিক্রয়মূল্য', fc:'ফুড কস্ট', kg:'প্রতি কেজির দাম', waste:'অপচয়', kitchen:'রান্নাঘরের কপি', admin:'ব্যবস্থাপনার কপি', missing:'খরচ অসম্পূর্ণ, দাম নেই', version:'সংস্করণ', sample:'নমুনা'},
-  ur:{portions:'سرونگ کی تعداد', protein:'پروٹین', veg:'سبزیاں', grocery:'گروسری', spice:'مصالحے', item:'جزو', gram:'گرام', cost:'لاگت', steps:'تیاری کے مراحل', total:'ترکیب کی کل لاگت', portion:'فی سرونگ لاگت', price:'فی سرونگ قیمت فروخت', fc:'فوڈ کاسٹ', kg:'فی کلو قیمت', waste:'ضیاع', kitchen:'کچن کاپی', admin:'انتظامیہ کاپی', missing:'لاگت نامکمل ہے، قیمت موجود نہیں', version:'ورژن', sample:'نمونہ'},
-  hi:{portions:'सर्विंग की संख्या', protein:'प्रोटीन', veg:'सब्ज़ियाँ', grocery:'किराना', spice:'मसाले', item:'सामग्री', gram:'ग्राम', cost:'लागत', steps:'बनाने की विधि', total:'रेसिपी की कुल लागत', portion:'प्रति सर्विंग लागत', price:'प्रति सर्विंग बिक्री मूल्य', fc:'फ़ूड कॉस्ट', kg:'प्रति किलो कीमत', waste:'बर्बादी', kitchen:'रसोई की प्रति', admin:'प्रबंधन की प्रति', missing:'लागत अधूरी है, कीमत नहीं है', version:'संस्करण', sample:'नमूना'}
+  ar:{portions:'عدد الحصص', protein:'بروتين', veg:'خضار', grocery:'بقالة', spice:'بهارات', item:'الخامة', cost:'التكلفة', steps:'خطوات التحضير', total:'تكلفة الوصفة', portion:'تكلفة الحصة', price:'سعر بيع الحصة', fc:'نسبة الفود كوست', waste:'الهدر', kitchen:'نسخة المطبخ', admin:'نسخة الإدارة', missing:'التكلفة ناقصة: لا يوجد سعر لـ', version:'نسخة', sample:'تجريبي', qty:'الكمية', unitPrice:'سعر الشراء', pack:'تغليف', sub:'وصفات فرعية', subOne:'وصفة فرعية', net:'الوزن الصافي بعد الطبخ', perGram:'تكلفة الجرام', u:{g:'جرام', ml:'ملي', pc:'حبة'}, per:{g:'كيلو', ml:'لتر', pc:'حبة'}},
+  en:{portions:'Portions', protein:'Protein', veg:'Vegetables', grocery:'Grocery', spice:'Spices', item:'Ingredient', cost:'Cost', steps:'Preparation steps', total:'Recipe cost', portion:'Cost per portion', price:'Selling price per portion', fc:'Food cost', waste:'Waste', kitchen:'Kitchen copy', admin:'Management copy', missing:'Cost is incomplete, no price for', version:'Version', sample:'Sample', qty:'Quantity', unitPrice:'Purchase price', pack:'Packaging', sub:'Sub-recipes', subOne:'Sub-recipe', net:'Net weight after cooking', perGram:'Cost per gram', u:{g:'g', ml:'ml', pc:'pc'}, per:{g:'kg', ml:'L', pc:'pc'}},
+  bn:{portions:'পরিবেশন সংখ্যা', protein:'প্রোটিন', veg:'সবজি', grocery:'মুদি পণ্য', spice:'মসলা', item:'উপকরণ', cost:'খরচ', steps:'প্রস্তুত প্রণালী', total:'রেসিপির মোট খরচ', portion:'প্রতি পরিবেশনের খরচ', price:'প্রতি পরিবেশনের বিক্রয়মূল্য', fc:'ফুড কস্ট', waste:'অপচয়', kitchen:'রান্নাঘরের কপি', admin:'ব্যবস্থাপনার কপি', missing:'খরচ অসম্পূর্ণ, দাম নেই', version:'সংস্করণ', sample:'নমুনা', qty:'পরিমাণ', unitPrice:'ক্রয়মূল্য', pack:'প্যাকেজিং', sub:'সাব-রেসিপি', subOne:'সাব-রেসিপি', net:'রান্নার পর নিট ওজন', perGram:'প্রতি গ্রামের খরচ', u:{g:'গ্রাম', ml:'মিলি', pc:'পিস'}, per:{g:'কেজি', ml:'লিটার', pc:'পিস'}},
+  ur:{portions:'سرونگ کی تعداد', protein:'پروٹین', veg:'سبزیاں', grocery:'گروسری', spice:'مصالحے', item:'جزو', cost:'لاگت', steps:'تیاری کے مراحل', total:'ترکیب کی کل لاگت', portion:'فی سرونگ لاگت', price:'فی سرونگ قیمت فروخت', fc:'فوڈ کاسٹ', waste:'ضیاع', kitchen:'کچن کاپی', admin:'انتظامیہ کاپی', missing:'لاگت نامکمل ہے، قیمت موجود نہیں', version:'ورژن', sample:'نمونہ', qty:'مقدار', unitPrice:'قیمت خرید', pack:'پیکیجنگ', sub:'ذیلی ترکیبیں', subOne:'ذیلی ترکیب', net:'پکنے کے بعد خالص وزن', perGram:'فی گرام لاگت', u:{g:'گرام', ml:'ملی لیٹر', pc:'عدد'}, per:{g:'کلو', ml:'لیٹر', pc:'عدد'}},
+  hi:{portions:'सर्विंग की संख्या', protein:'प्रोटीन', veg:'सब्ज़ियाँ', grocery:'किराना', spice:'मसाले', item:'सामग्री', cost:'लागत', steps:'बनाने की विधि', total:'रेसिपी की कुल लागत', portion:'प्रति सर्विंग लागत', price:'प्रति सर्विंग बिक्री मूल्य', fc:'फ़ूड कॉस्ट', waste:'बर्बादी', kitchen:'रसोई की प्रति', admin:'प्रबंधन की प्रति', missing:'लागत अधूरी है, कीमत नहीं है', version:'संस्करण', sample:'नमूना', qty:'मात्रा', unitPrice:'खरीद मूल्य', pack:'पैकेजिंग', sub:'सब-रेसिपी', subOne:'सब-रेसिपी', net:'पकने के बाद शुद्ध वज़न', perGram:'प्रति ग्राम लागत', u:{g:'ग्राम', ml:'मिली', pc:'पीस'}, per:{g:'किलो', ml:'लीटर', pc:'पीस'}}
 };
 const labels = l => LABELS[l || 'ar'] || LABELS.en, langTag = l => !l ? 'ar' : l.startsWith('x-') ? '' : l;
 // لو نفس الصنف مكرر لنفس المطعم نميّز كل واحدة برقم نسخة
 function verOf(r){ const s = db.recipes.filter(x => rkey(x.dish, x.rest) === rkey(r.dish, r.rest)); return s.length > 1 ? s.indexOf(r) + 1 : 0; }
 const au = t => `<span dir="auto">${esc(t)}</span>`;
 function printRecipe(r, admin){
-  const x = localize(r, viewLang(r), db.materials), l = viewLang(r), L = labels(l), c = costRecipe(r, db.materials), v = verOf(r);
+  const l = viewLang(r), x = localize(r, l, db.materials, db.recipes), L = labels(l), c = cost(r), v = verOf(r);
   document.body.classList.add('printing'); $('#print').dir = x.dir; $('#print').lang = langTag(l);
-  $('#print').innerHTML = `<div class="ph"><div><h1>${au(x.dish)}${r.demo ? ` (${L.sample})` : ''}</h1><div>${au(r.rest)}${v ? ` · ${L.version} ${v}` : ''} · ${L.portions}: ${plain(r.portions)}</div></div><div>${admin ? L.admin : L.kitchen}</div></div>
-    ${admin ? `${c.missing.length ? `<p class="pm">${L.missing}: ${missNames(r, x, c)}</p>` : ''}<table class="ps"><tr><th>${L.total}</th><th>${L.portion}</th><th>${L.price}</th><th>${L.fc}</th></tr><tr><td>${money(c.total)}</td><td>${money(c.portion)}</td><td>${money(r.price)}</td><td>${pct(c.foodCost)}</td></tr></table>` : ''}
-    <table><thead><tr><th>${L.item}</th><th class="n">${L.gram}</th>${admin ? `<th class="n">${L.kg}</th><th class="n">${L.waste}</th><th class="n">${L.cost}</th>` : ''}</tr></thead>${Object.keys(CATS).map(k => {
-      const rows = r.ings.map((i, n) => ({i, n, m:mat(i.mid)})).filter(o => o.m.cat === k);
-      return rows.length ? `<tbody><tr class="pc"><th colspan="${admin ? 5 : 2}">${L[k]}</th></tr>${rows.map(({i, n, m}) => `<tr><td>${au(x.ings[n])}</td><td class="n">${plain(i.g)}</td>${admin ? `<td class="n">${money(m.price)}</td><td class="n"><bdi dir="ltr">${plain(m.waste)}%</bdi></td><td class="n">${money(lineCost(m, i.g))}</td>` : ''}</tr>`).join('')}</tbody>` : ''; }).join('')}</table>
+  $('#print').innerHTML = `<div class="ph"><div><h1>${au(x.dish)}${r.demo ? ` (${L.sample})` : ''}</h1><div>${au(r.rest)}${v ? ` · ${L.version} ${v}` : ''} · ${yieldOf(r, L)}</div></div><div>${admin ? L.admin : L.kitchen}</div></div>
+    ${admin ? `${c.missing.length ? `<p class="pm">${L.missing}: ${missNames(c, l)}</p>` : ''}<table class="ps"><tr>${sumItems(r, c, L).map(i => `<th>${i[0]}</th>`).join('')}</tr><tr>${sumItems(r, c, L).map(i => `<td>${i[1]}</td>`).join('')}</tr></table>` : ''}
+    <table><thead><tr><th>${L.item}</th><th class="n">${L.qty}</th>${admin ? `<th class="n">${L.unitPrice}</th><th class="n">${L.waste}</th><th class="n">${L.cost}</th>` : ''}</tr></thead>${Object.keys(GROUPS).map(k => {
+      const rows = r.ings.map((i, n) => ({i, n, m:mat(i.mid)})).filter(o => groupOf(o.i) === k);
+      return rows.length ? `<tbody><tr class="pc"><th colspan="${admin ? 5 : 2}">${L[k]}</th></tr>${rows.map(({i, n, m}) => `<tr><td>${au(x.ings[n])}</td><td class="n"><bdi>${plain(i.g)}</bdi> ${L.u[ingUnit(i)]}</td>${admin ? `<td class="n">${i.rid ? `${money(c.lines[n].unit == null ? null : c.lines[n].unit * 1000)} / ${L.per.g}` : m.price == null ? '—' : `${money(m.price)} / ${L.per[unitOf(m)]}`}</td><td class="n">${i.rid ? '—' : `<bdi dir="ltr">${plain(m.waste)}%</bdi>`}</td><td class="n">${money(c.lines[n].cost)}</td>` : ''}</tr>`).join('')}</tbody>` : ''; }).join('')}</table>
     ${x.steps.length ? `<h2>${L.steps}</h2><ol>${x.steps.map(s => `<li>${au(s)}</li>`).join('')}</ol>` : ''}`;
   document.title = `${x.dish} - ${r.rest} - ${admin ? L.admin : L.kitchen}`.replace(/[\\/:*?"<>|]/g, ' '); // اسم ملف الـ PDF
   window.print();
 }
-const missNames = (r, x, c) => [...new Set(r.ings.map((i, n) => mat(i.mid).price == null ? x.ings[n] : null).filter(Boolean))].map(au).join('، ');
+const missNames = (c, l) => (c.missMats.length ? c.missMats.map(m => m.tr && m.tr[l] || m.name) : c.missing).map(au).join('، ');
 let lang = ''; try{ lang = localStorage.getItem(KEY + '-lang') || ''; }catch(e){}
-const viewLang = r => recipeLangs(r, db.materials).includes(lang) ? lang : '';
+const viewLang = r => recipeLangs(r, db.materials, db.recipes).includes(lang) ? lang : '';
 
 /* ===== النسخة الاحتياطية ===== */
 function backupPage(){
